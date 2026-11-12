@@ -233,6 +233,31 @@ class ProductionTests(unittest.TestCase):
                 self.model, ProductionConfig(end_ring_threshold_mm=-1)
             )
 
+    def test_boolean_copes_are_opt_in_and_limited_to_end_channel_joints(self):
+        plan = build_production_plan(self.model, ProductionConfig(boolean_cuts=True))
+        self.assertEqual(len(plan["parts"]), 408)
+        self.assertEqual(plan["summary"]["boolean_cut_pairs"], 18)
+        self.assertIsNone(plan["summary"]["overlap_pairs"])
+        self.assertNotIn("steel_mass_kg", plan["summary"])
+        self.assertIn("uncut_steel_mass_kg", plan["summary"])
+        lookup = {p["id"]: p for p in plan["parts"]}
+        self.assertEqual(sum(bool(p["cut_ids_a"]) for p in plan["parts"]), 36)
+        for a, b in overlap_pairs(plan["parts"]):
+            self.assertEqual(lookup[a]["family"], "channel")
+            self.assertEqual(lookup[b]["family"], "channel")
+            self.assertEqual({lookup[a]["axis"], lookup[b]["axis"]}, {1, 2})
+            self.assertIn(b, lookup[a]["cut_ids_a"])
+            self.assertIn(a, lookup[b]["cut_ids_a"])
+        before = {p["id"]: p for p in self.plan["parts"]}
+        for part in plan["parts"]:
+            if part["beam_type"] == "FRAME":
+                self.assertEqual(part["bounds_mm"], before[part["id"]]["bounds_mm"])
+        self.assertFalse(production_request(plan)["skipCutRelations"])
+        with self.assertRaises(ValueError):
+            build_production_plan(
+                self.model, ProductionConfig(boolean_cuts=True, gap_mm=1)
+            )
+
 
 class ProductionExportTests(unittest.TestCase):
     def test_existing_export_preserves_plan_and_bom(self):

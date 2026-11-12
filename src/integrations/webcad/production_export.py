@@ -64,6 +64,7 @@ def audit_production_document(plan, document):
     if set(nodes) != {p["id"] for p in plan["parts"]}:
         raise WebCADError("Saved document IDs differ from the production plan")
     registry = {r["key"]: r for r in document["properties"].get("shapeRegistry", [])}
+    boolean_cuts = plan.get("config", {}).get("boolean_cuts", False)
     metrics = []
     gmsh.initialize()
     gmsh.option.setNumber("General.Terminal", 0)
@@ -90,11 +91,25 @@ def audit_production_document(plan, document):
                     )
                 volume = gmsh.model.occ.getMass(*solids[0])
                 bounds = list(gmsh.model.occ.getBoundingBox(*solids[0]))
-                if not np.isclose(volume, part["volume_mm3"], rtol=1e-6, atol=0.01):
+                if boolean_cuts:
+                    if volume > part["volume_mm3"] + 0.01:
+                        raise WebCADError(
+                            f"{part['id']}: boolean BREP volume exceeds the uncut solid"
+                        )
+                elif not np.isclose(volume, part["volume_mm3"], rtol=1e-6, atol=0.01):
                     raise WebCADError(
                         f"{part['id']}: BREP volume differs from the analytic profile"
                     )
-                if not np.allclose(bounds, part["bounds_mm"], rtol=0, atol=0.002):
+                if boolean_cuts:
+                    if np.any(
+                        np.array(bounds[:3]) < np.array(part["bounds_mm"][:3]) - 0.002
+                    ) or np.any(
+                        np.array(bounds[3:]) > np.array(part["bounds_mm"][3:]) + 0.002
+                    ):
+                        raise WebCADError(
+                            f"{part['id']}: boolean BREP exceeds its stock envelope"
+                        )
+                elif not np.allclose(bounds, part["bounds_mm"], rtol=0, atol=0.002):
                     raise WebCADError(
                         f"{part['id']}: BREP placement differs from the production plan"
                     )
@@ -104,6 +119,8 @@ def audit_production_document(plan, document):
     finally:
         gmsh.finalize()
     overlaps = overlap_pairs(metrics, tolerance=0.004)
+    if boolean_cuts:
+        overlaps = _boolean_intersections(overlaps, nodes, registry)
     if overlaps:
         raise WebCADError(f"Saved BREP envelopes overlap: {overlaps[:3]}")
     return {
@@ -118,6 +135,34 @@ def audit_production_document(plan, document):
         "volume_mm3": sum(m["volume_mm3"] for m in metrics),
         "parts": metrics,
     }
+
+
+def _boolean_intersections(pairs, nodes, registry):
+    """Overlapping envelopes are normal for coped joints; test actual steel."""
+    import gmsh
+
+    overlaps = []
+    gmsh.initialize()
+    gmsh.option.setNumber("General.Terminal", 0)
+    try:
+        with tempfile.TemporaryDirectory(prefix="webcad-boolean-") as td:
+            path = Path(td) / "part.brep"
+            for a, b in pairs:
+                gmsh.clear()
+                shapes = []
+                for key in (a, b):
+                    ref = nodes[key]["properties"]["shapeVis"]["$shapeRef"]
+                    path.write_text(registry[ref]["brep"], encoding="utf-8")
+                    shapes.append(
+                        [e for e in gmsh.model.occ.importShapes(str(path)) if e[0] == 3]
+                    )
+                common, _ = gmsh.model.occ.intersect(*shapes)
+                volume = sum(gmsh.model.occ.getMass(*e) for e in common if e[0] == 3)
+                if volume > 0.01:
+                    overlaps.append((a, b))
+    finally:
+        gmsh.finalize()
+    return overlaps
 
 
 def audit_contacts(plan, document):

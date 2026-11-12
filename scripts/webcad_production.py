@@ -30,6 +30,7 @@ def main():
     )
     parser.add_argument("--gap-mm", type=float, default=0)
     parser.add_argument("--end-ring-threshold-mm", type=float, default=500)
+    parser.add_argument("--boolean-cuts", action="store_true")
     parser.add_argument(
         "--output-dir", type=Path, default=ROOT / "results/webcad/production"
     )
@@ -45,7 +46,9 @@ def main():
         else build_production_plan(
             build_default_engineering_model(),
             ProductionConfig(
-                gap_mm=args.gap_mm, end_ring_threshold_mm=args.end_ring_threshold_mm
+                gap_mm=args.gap_mm,
+                end_ring_threshold_mm=args.end_ring_threshold_mm,
+                boolean_cuts=args.boolean_cuts,
             ),
         )
     )

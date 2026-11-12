@@ -30,6 +30,7 @@ class ProductionConfig:
     gap_mm: float = 0.0
     use_box_reference_radius: bool = True
     end_ring_threshold_mm: float = 500.0
+    boolean_cuts: bool = False
 
 
 def _stock_members(model, config):
@@ -345,8 +346,49 @@ def _cut_stocks(stocks, gap):
     return parts, stock_records
 
 
-def _verify_layout(model, stocks, stock_records, parts, omitted):
-    if overlap_pairs(parts):
+def _add_boolean_cuts(parts):
+    """Extend and mutually cope the end-wall channel joints."""
+    for part in parts:
+        part["cut_ids_a"] = []
+    frames = [p for p in parts if p["beam_type"] == "FRAME" and p["axis"] == 0]
+    vertical = [
+        p
+        for p in parts
+        if p["family"] == "channel"
+        and p["axis"] == 2
+        and p["face"] in {"left", "right"}
+    ]
+    for wall in vertical:
+        w = wall["bounds_mm"]
+        for frame in frames:
+            f = frame["bounds_mm"]
+            if not all(min(w[j + 3], f[j + 3]) - max(w[j], f[j]) > TOL for j in (0, 1)):
+                continue
+            for end, index, target in [("start", 2, f[5]), ("end", 5, f[2])]:
+                value = w[index]
+                extends = target < value if end == "start" else target > value
+                if (
+                    extends
+                    and abs(target - value) <= wall["profile"]["height_mm"] + TOL
+                ):
+                    wall[f"{end}_mm"][2] = target
+                    w[index] = target
+        wall["length_mm"] = wall["end_mm"][2] - wall["start_mm"][2]
+        wall["volume_mm3"] = wall["profile"]["area_mm2"] * wall["length_mm"]
+    lookup = {p["id"]: p for p in parts}
+    for a, b in overlap_pairs(parts):
+        left, right = lookup[a], lookup[b]
+        if not (
+            left["family"] == right["family"] == "channel"
+            and {left["axis"], right["axis"]} == {1, 2}
+        ):
+            raise ValueError(f"Unexpected overlap outside end copes: {a}, {b}")
+        left["cut_ids_a"].append(b)
+        right["cut_ids_a"].append(a)
+
+
+def _verify_layout(model, stocks, stock_records, parts, omitted, boolean_cuts):
+    if not boolean_cuts and overlap_pairs(parts):
         raise ValueError("Production envelope overlap remains")
     if any(not stock["part_ids"] for stock in stock_records):
         raise ValueError(
@@ -392,7 +434,8 @@ def _verify_layout(model, stocks, stock_records, parts, omitted):
         "parts": len(parts),
         "fully_consumed_stocks": 0,
         "bounds_mm": [*low.tolist(), *high.tolist()],
-        "overlap_pairs": 0,
+        "overlap_pairs": None if boolean_cuts else 0,
+        "boolean_cut_pairs": len(overlap_pairs(parts)) if boolean_cuts else 0,
         "steel_mass_kg": sum(p["volume_mm3"] for p in parts) * 7850e-9,
     }
 
@@ -401,6 +444,8 @@ def build_production_plan(model, config: ProductionConfig | None = None):
     config = config or ProductionConfig()
     if config.gap_mm < 0:
         raise ValueError("gap_mm must be nonnegative")
+    if config.boolean_cuts and config.gap_mm:
+        raise ValueError("Platform boolean copes currently require gap_mm=0")
     if config.end_ring_threshold_mm < 0:
         raise ValueError("end_ring_threshold_mm must be nonnegative")
     zones = create_layout_engine(model.params).zones
@@ -412,7 +457,13 @@ def build_production_plan(model, config: ProductionConfig | None = None):
     stocks = [_place(stock, zones) for stock in stocks]
     grid_changes = _reconcile_grids(stocks, zones, config.gap_mm)
     parts, stock_records = _cut_stocks(stocks, config.gap_mm)
-    summary = _verify_layout(model, stocks, stock_records, parts, omitted)
+    if config.boolean_cuts:
+        _add_boolean_cuts(parts)
+    summary = _verify_layout(
+        model, stocks, stock_records, parts, omitted, config.boolean_cuts
+    )
+    if config.boolean_cuts:
+        summary["uncut_steel_mass_kg"] = summary.pop("steel_mass_kg")
     return {
         "units": "mm",
         "reference": "steel_outer_faces_excluding_cladding",
@@ -437,6 +488,7 @@ def build_production_plan(model, config: ProductionConfig | None = None):
             "Opening inputs remain nominal grid dimensions, not guaranteed clear opening sizes.",
             "Source FEA model is unchanged; offsets and joints need engineering review.",
             "Generic prism nodes retain section and source mapping in the external BOM.",
+            "Platform boolean copes are experimental; split solids fail manufacturing acceptance.",
         ],
     }
 
@@ -446,10 +498,12 @@ def production_request(plan, batch_size=100):
     for part in plan["parts"]:
         params = prism_params(part)
         params["id"] = part["id"]
+        if part.get("cut_ids_a"):
+            params["cutIdsA"] = part["cut_ids_a"]
         nodes.append({"type": "engine.prism", "params": params})
     return {
         "nodeList": nodes,
         "components": [],
         "batchSize": batch_size,
-        "skipCutRelations": True,
+        "skipCutRelations": not plan.get("config", {}).get("boolean_cuts", False),
     }
