@@ -346,41 +346,61 @@ def _cut_stocks(stocks, gap):
     return parts, stock_records
 
 
+def _restore_frame_contacts(parts, stock_records):
+    """Restore only original stock ends that actually terminate at a frame."""
+    frames = [p for p in parts if p["beam_type"] == "FRAME"]
+    lookup = {p["id"]: p for p in parts}
+    changes = []
+    for stock in stock_records:
+        members = [lookup[key] for key in stock["part_ids"]]
+        if not members or members[0]["beam_type"] == "FRAME":
+            continue
+        axis = members[0]["axis"]
+        for end, index in [("start", axis), ("end", axis + 3)]:
+            part = min(members, key=lambda p: p["bounds_mm"][index]) if end == "start" else max(
+                members, key=lambda p: p["bounds_mm"][index]
+            )
+            nominal = stock[f"original_{end}_mm"][axis]
+            bounds = part["bounds_mm"]
+            candidates = []
+            for frame in frames:
+                f = frame["bounds_mm"]
+                if frame["axis"] == axis or not f[axis] - TOL <= nominal <= f[axis + 3] + TOL:
+                    continue
+                if not all(min(bounds[j+3], f[j+3])-max(bounds[j], f[j]) > TOL
+                           for j in range(3) if j != axis):
+                    continue
+                target = f[axis + 3] if end == "start" else f[axis]
+                if part["start_mm"][axis] - TOL <= target <= part["end_mm"][axis] + TOL:
+                    continue
+                if (end == "start" and nominal <= target < bounds[index] - TOL) or (
+                    end == "end" and bounds[index] + TOL < target <= nominal
+                ):
+                    candidates.append((target, frame["id"]))
+            if not candidates:
+                continue
+            target, frame_id = max(candidates) if end == "start" else min(candidates)
+            changes.append(dict(part_id=part["id"], frame_id=frame_id, end=end,
+                                axis="xyz"[axis], face=part["face"],
+                                before_mm=bounds[index], after_mm=target))
+            part[f"{end}_mm"][axis] = target
+            bounds[index] = target
+            part["length_mm"] = part["end_mm"][axis] - part["start_mm"][axis]
+            part["volume_mm3"] = part["profile"]["area_mm2"] * part["length_mm"]
+    return changes
+
+
 def _add_boolean_cuts(parts):
-    """Extend and mutually cope the end-wall channel joints."""
+    """Cope newly overlapping non-frame members without cutting the frames."""
     for part in parts:
         part["cut_ids_a"] = []
-    frames = [p for p in parts if p["beam_type"] == "FRAME" and p["axis"] == 0]
-    vertical = [
-        p
-        for p in parts
-        if p["family"] == "channel"
-        and p["axis"] == 2
-        and p["face"] in {"left", "right"}
-    ]
-    for wall in vertical:
-        w = wall["bounds_mm"]
-        for frame in frames:
-            f = frame["bounds_mm"]
-            if not all(min(w[j + 3], f[j + 3]) - max(w[j], f[j]) > TOL for j in (0, 1)):
-                continue
-            for end, index, target in [("start", 2, f[5]), ("end", 5, f[2])]:
-                value = w[index]
-                extends = target < value if end == "start" else target > value
-                if (
-                    extends
-                    and abs(target - value) <= wall["profile"]["height_mm"] + TOL
-                ):
-                    wall[f"{end}_mm"][2] = target
-                    w[index] = target
-        wall["length_mm"] = wall["end_mm"][2] - wall["start_mm"][2]
-        wall["volume_mm3"] = wall["profile"]["area_mm2"] * wall["length_mm"]
     lookup = {p["id"]: p for p in parts}
     for a, b in overlap_pairs(parts):
         left, right = lookup[a], lookup[b]
         if not (
-            left["family"] == right["family"] == "channel"
-            and {left["axis"], right["axis"]} == {1, 2}
+            left["beam_type"] != "FRAME"
+            and right["beam_type"] != "FRAME"
+            and left["axis"] != right["axis"]
         ):
             raise ValueError(f"Unexpected overlap outside end copes: {a}, {b}")
         left["cut_ids_a"].append(b)
@@ -457,7 +477,9 @@ def build_production_plan(model, config: ProductionConfig | None = None):
     stocks = [_place(stock, zones) for stock in stocks]
     grid_changes = _reconcile_grids(stocks, zones, config.gap_mm)
     parts, stock_records = _cut_stocks(stocks, config.gap_mm)
+    frame_changes = []
     if config.boolean_cuts:
+        frame_changes = _restore_frame_contacts(parts, stock_records)
         _add_boolean_cuts(parts)
     summary = _verify_layout(
         model, stocks, stock_records, parts, omitted, config.boolean_cuts
@@ -482,6 +504,7 @@ def build_production_plan(model, config: ProductionConfig | None = None):
         "stocks": stock_records,
         "omitted_stocks": omitted,
         "grid_adjustments": grid_changes,
+        "frame_contact_adjustments": frame_changes,
         "summary": summary,
         "limitations": [
             "Geometry only: welds, bolts, plates and connection strength are not detailed.",

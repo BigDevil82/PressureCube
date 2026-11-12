@@ -233,19 +233,19 @@ class ProductionTests(unittest.TestCase):
                 self.model, ProductionConfig(end_ring_threshold_mm=-1)
             )
 
-    def test_boolean_copes_are_opt_in_and_limited_to_end_channel_joints(self):
+    def test_boolean_copes_restore_all_frame_boundaries(self):
         plan = build_production_plan(self.model, ProductionConfig(boolean_cuts=True))
         self.assertEqual(len(plan["parts"]), 408)
-        self.assertEqual(plan["summary"]["boolean_cut_pairs"], 18)
+        self.assertEqual(plan["summary"]["boolean_cut_pairs"], 35)
         self.assertIsNone(plan["summary"]["overlap_pairs"])
         self.assertNotIn("steel_mass_kg", plan["summary"])
         self.assertIn("uncut_steel_mass_kg", plan["summary"])
         lookup = {p["id"]: p for p in plan["parts"]}
-        self.assertEqual(sum(bool(p["cut_ids_a"]) for p in plan["parts"]), 36)
+        self.assertEqual(sum(bool(p["cut_ids_a"]) for p in plan["parts"]), 70)
         for a, b in overlap_pairs(plan["parts"]):
             self.assertEqual(lookup[a]["family"], "channel")
             self.assertEqual(lookup[b]["family"], "channel")
-            self.assertEqual({lookup[a]["axis"], lookup[b]["axis"]}, {1, 2})
+            self.assertIn({lookup[a]["axis"], lookup[b]["axis"]}, [{1, 2}, {0, 1}])
             self.assertIn(b, lookup[a]["cut_ids_a"])
             self.assertIn(a, lookup[b]["cut_ids_a"])
         before = {p["id"]: p for p in self.plan["parts"]}
@@ -253,6 +253,21 @@ class ProductionTests(unittest.TestCase):
             if part["beam_type"] == "FRAME":
                 self.assertEqual(part["bounds_mm"], before[part["id"]]["bounds_mm"])
         self.assertFalse(production_request(plan)["skipCutRelations"])
+        changes = plan["frame_contact_adjustments"]
+        self.assertEqual(len(changes), 35)
+        self.assertEqual(sum(c["axis"] == "y" for c in changes), 17)
+        self.assertEqual(sum(c["before_mm"] < 0 for c in changes), 5)
+        for change in changes:
+            part, frame = lookup[change["part_id"]], lookup[change["frame_id"]]
+            axis = part["axis"]
+            target = frame["bounds_mm"][axis + 3 if change["end"] == "start" else axis]
+            self.assertEqual(part[f"{change['end']}_mm"][axis], target)
+            self.assertAlmostEqual(abs(change["after_mm"] - change["before_mm"]), 50)
+        changed = {c["part_id"] for c in changes}
+        for part in plan["parts"]:
+            if part["id"] not in changed:
+                self.assertEqual(part["start_mm"], before[part["id"]]["start_mm"])
+                self.assertEqual(part["end_mm"], before[part["id"]]["end_mm"])
         with self.assertRaises(ValueError):
             build_production_plan(
                 self.model, ProductionConfig(boolean_cuts=True, gap_mm=1)
