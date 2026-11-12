@@ -104,7 +104,7 @@ class ProductionTests(unittest.TestCase):
         plan = self.plan
         self.assertEqual(plan["summary"]["source_segments"], 906)
         self.assertEqual(plan["summary"]["merged_stocks"], 122)
-        self.assertEqual(plan["summary"]["parts"], 420)
+        self.assertEqual(plan["summary"]["parts"], 408)
         self.assertEqual(plan["summary"]["omitted_source_segments"], 34)
         self.assertEqual(plan["summary"]["omitted_stocks"], 4)
         self.assertEqual(plan["summary"]["fully_consumed_stocks"], 0)
@@ -138,12 +138,21 @@ class ProductionTests(unittest.TestCase):
         for stock in self.plan["stocks"]:
             self.assertTrue(stock["part_ids"])
 
+    def test_edge_braces_are_trimmed_after_face_beams(self):
+        # Horizontal face braces own the connection to the perimeter frame;
+        # vertical braces are trimmed afterward at their overlap.
+        for part in self.plan["parts"]:
+            if part["beam_type"] == "BRACE" and part["axis"] == 1:
+                if part["face"] in {"top", "bottom"}:
+                    self.assertNotIn(part["bounds_mm"][1], {200, 8300})
+                    self.assertNotIn(part["bounds_mm"][4], {200, 8300})
+
     def test_threshold_zero_preserves_previous_layout(self):
         plan = build_production_plan(
             self.model, ProductionConfig(end_ring_threshold_mm=0)
         )
         self.assertFalse(plan["omitted_stocks"])
-        self.assertEqual(plan["summary"]["parts"], 442)
+        self.assertEqual(plan["summary"]["parts"], 434)
         self.assertEqual(
             plan["grid_adjustments"],
             [dict(axis="y", nominal_mm=8400.0, placed_mm=8250.0)],
@@ -206,7 +215,7 @@ class ProductionTests(unittest.TestCase):
     def test_prism_request_uses_only_validated_fields_without_cut_relations(self):
         request = production_request(self.plan)
         self.assertTrue(request["skipCutRelations"])
-        self.assertEqual(len(request["nodeList"]), 420)
+        self.assertEqual(len(request["nodeList"]), 408)
         for node in request["nodeList"]:
             self.assertEqual(node["type"], "engine.prism")
             self.assertEqual(

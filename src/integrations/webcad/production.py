@@ -20,6 +20,9 @@ FACE_NORMALS = {
     "right": [0, 1, 0],
 }
 RANK = {"FRAME": 0, "MAIN": 1, "SECONDARY": 2, "BRACE": 3}
+# On a face, horizontal members establish the edge connection first; vertical
+# members are then coped at their overlap with those members.
+AXIS_ORDER = {0: 0, 1: 0, 2: 1}
 
 
 @dataclass
@@ -92,7 +95,8 @@ def _stock_members(model, config):
         stocks,
         key=lambda m: (
             RANK[m["beam_type"]],
-            -m["axis"],
+            AXIS_ORDER[m["axis"]],
+            m["axis"],
             tuple(m["start"]),
             m["section_name"],
         ),
