@@ -1,16 +1,19 @@
 """Build a local manufacturing-geometry plan and explicitly import it into WebCAD."""
 
 import argparse
+from dataclasses import asdict
 import json
 import os
 from pathlib import Path
 import sys
+from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from scripts.export_geometry import build_default_engineering_model
 from scripts.webcad import load_env
+from scripts.webcad_cases import build_case
 from src.integrations.webcad import WebCADClient, WebCADConfig
 from src.integrations.webcad.production import ProductionConfig, build_production_plan
 from src.integrations.webcad.production_export import (
@@ -23,6 +26,7 @@ from src.integrations.webcad.production_export import (
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--confirm-create", action="store_true")
+    parser.add_argument("--case", choices=["A", "B", "C"])
     parser.add_argument(
         "--plan",
         type=Path,
@@ -40,11 +44,18 @@ def main():
         "--clear-test-record", "--clear-record", type=Path, action="append", default=[]
     )
     args = parser.parse_args()
+    if args.case and args.plan:
+        parser.error("Use --case or --plan, not both")
+    model = (
+        None
+        if args.plan
+        else (build_case(args.case) if args.case else build_default_engineering_model())
+    )
     plan = (
         json.loads(args.plan.read_text(encoding="utf-8"))
         if args.plan
         else build_production_plan(
-            build_default_engineering_model(),
+            model,
             ProductionConfig(
                 gap_mm=args.gap_mm,
                 end_ring_threshold_mm=args.end_ring_threshold_mm,
@@ -52,6 +63,22 @@ def main():
             ),
         )
     )
+    if args.case:
+        plan["case"] = args.case
+        plan["layout_parameters"] = asdict(model.params)
+        prefix = f"case-{args.case.lower()}-{uuid4().hex[:12]}-"
+        ids = {p["id"]: prefix + p["id"] for p in plan["parts"]}
+        for part in plan["parts"]:
+            part["id"] = ids[part["id"]]
+            if "cut_ids_a" in part:
+                part["cut_ids_a"] = [ids[key] for key in part["cut_ids_a"]]
+        for stock in plan["stocks"]:
+            stock["part_ids"] = [ids[key] for key in stock["part_ids"]]
+            for joint in stock["joints"]:
+                joint["host_id"] = ids[joint["host_id"]]
+        for change in plan["frame_contact_adjustments"]:
+            for key in ("part_id", "frame_id"):
+                change[key] = ids[change[key]]
     write_production_files(plan, args.output_dir)
     print(json.dumps(plan["summary"], ensure_ascii=False, indent=2), flush=True)
     if not args.confirm_create:
