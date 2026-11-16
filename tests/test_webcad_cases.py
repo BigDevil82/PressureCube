@@ -9,6 +9,44 @@ from src.structure.structural_model import StructuralModel
 
 
 class CaseTests(unittest.TestCase):
+    def test_c_parameters_sections_and_production_layout(self):
+        model = build_case("C")
+        p = model.params
+        self.assertEqual((p.length, p.width, p.height), (12.0, 3.7, 3.3))
+        self.assertEqual((p.extension.length, p.extension.width), (1.1, 1.85))
+        self.assertEqual((p.window.sill_height, p.window.height), (0.9, 1.5))
+        self.assertEqual((p.main_beam_spacing, p.support_beam_max_spacing), (1.2, 0.6))
+        self.assertEqual(
+            (p.window.front_spans, p.window.back_spans, p.window.right_spans),
+            ([1, 4, 7], [2, 5, 8], [1, 2]),
+        )
+        expected = {
+            BeamType.FRAME: "BOX-150x8",
+            BeamType.MAIN: "H-150x150.0",
+            BeamType.SECONDARY: "H-125x125.0",
+            BeamType.BRACE: "C-220x79x9.0",
+        }
+        for beam in model.beams.values():
+            if not beam.is_virtual:
+                self.assertEqual(beam.section.name, expected[beam.beam_type])
+        plan = build_production_plan(model, ProductionConfig(boolean_cuts=True))
+        self.assertEqual(plan["summary"]["parts"], 463)
+        self.assertEqual(plan["summary"]["boolean_cut_pairs"], 29)
+        self.assertEqual(plan["summary"]["bounds_mm"], [0, -1100, 0, 3700, 12000, 3300])
+        self.assertFalse(plan["omitted_stocks"])
+        # Every top MAIN member must remain on a regular 1.2 m grid.
+        main_y = {
+            round(part["start_mm"][1], 3)
+            for part in plan["parts"]
+            if part["beam_type"] == "MAIN" and part["face"] == "top"
+        }
+        self.assertEqual(main_y, {1200 * i for i in range(1, 10)})
+        engine = create_layout_engine(p)
+        openings = [o for o in engine.openings if o.sealed]
+        self.assertEqual(sum(o.face == "front" for o in openings), 3)
+        self.assertEqual(sum(o.face == "back" for o in openings), 3)
+        self.assertEqual(sum(o.face == "right" for o in openings), 2)
+
     def test_b_parameters_and_production_layout(self):
         model = build_case("B")
         p = model.params
