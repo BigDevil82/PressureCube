@@ -92,6 +92,7 @@ class EngineeringLayoutParameters(BaseLayoutParameters):
     support_beam_max_spacing: float = 0.75
     window: WindowParameters = field(default_factory=WindowParameters)
     door: DoorParameters = field(default_factory=DoorParameters)
+    add_window_gap_supports: bool = True
     layout_strategy: Literal["engineering"] = field(init=False, default="engineering")
 
     def __post_init__(self):

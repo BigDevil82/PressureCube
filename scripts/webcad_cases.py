@@ -25,6 +25,7 @@ CASES = {
         back=[2],
         right=[],
         sections=[1, 5, 2, 9],
+        window_gap_supports=False,
     ),
     "C": dict(
         length=12.0,
@@ -46,6 +47,7 @@ def build_case(name):
         height=3.3,
         main_beam_spacing=spec["spacing"],
         support_beam_max_spacing=spec["support"],
+        add_window_gap_supports=spec.get("window_gap_supports", True),
         window=WindowParameters(
             front_spans=list(spec["front"]),
             back_spans=list(spec["back"]),

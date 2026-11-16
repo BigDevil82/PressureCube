@@ -52,6 +52,8 @@ class EngineeringLayoutEngine:
         self.grids_x = set()
         self.grids_y = set()
         self.grids_z = set()
+        self.main_y_locs = set()
+        self.window_support_y = {"front": set(), "back": set()}
 
         self.secondary_x_locs = set()
         self.secondary_z_locs = set()
@@ -104,8 +106,10 @@ class EngineeringLayoutEngine:
         curr = 0.0
         while curr <= self.p.length + 1e-5:
             self.grids_y.add(curr)
+            self.main_y_locs.add(curr)
             curr += self.p.main_beam_spacing
         self.grids_y.add(self.p.length)
+        self.main_y_locs.add(self.p.length)
 
         if self.p.extension.active:
             self.grids_y.add(-self.p.extension.length)
@@ -168,7 +172,7 @@ class EngineeringLayoutEngine:
             target_set.update(self._support_points_in_span(start, end, max_spacing))
 
     def _main_face_spans(self) -> list[tuple[float, float]]:
-        ys = sorted(y for y in self.grids_y if y >= 0)
+        ys = sorted(self.main_y_locs)
         return [(ys[i], ys[i + 1]) for i in range(len(ys) - 1)]
 
     def _safe_span(self, spans: list[tuple[float, float]], idx: int) -> Optional[tuple[float, float]]:
@@ -235,16 +239,24 @@ class EngineeringLayoutEngine:
         return [span for idx in indices if (span := self._safe_span(spans, idx)) is not None]
 
     def _fill_front_back_window_support_y_grids(self):
-        if not self.p.add_support_beam or not self.p.window.active:
+        if not (
+            self.p.add_support_beam
+            and self.p.window.active
+            and self.p.add_window_gap_supports
+        ):
             return
 
-        for indices in (self.p.window.front_spans, self.p.window.back_spans):
+        for face, indices in (
+            ("front", self.p.window.front_spans),
+            ("back", self.p.window.back_spans),
+        ):
             window_spans = sorted(self._spans_for_indices(indices))
             for left, right in zip(window_spans, window_spans[1:]):
-                bounds = sorted(y for y in self.grids_y if left[1] <= y <= right[0])
+                bounds = sorted(y for y in self.main_y_locs if left[1] <= y <= right[0])
                 support_y: set[float] = set()
                 self._insert_support_points(bounds, self.p.support_beam_max_spacing, support_y)
                 self.grids_y.update(support_y)
+                self.window_support_y[face].update(support_y)
 
     def _resolve_right_window_spans(self) -> list[tuple[float, float]]:
         spans = []
@@ -399,6 +411,27 @@ class EngineeringLayoutEngine:
 
         if is_frame_edge:
             return BeamType.FRAME, face_name, False
+
+        # A shared meshing grid must not turn a side-window support into a ring.
+        if (
+            axis in {"x", "z"}
+            and not any(math.isclose(y, value, abs_tol=1e-4) for value in self.main_y_locs)
+            and any(
+                math.isclose(y, value, abs_tol=1e-4)
+                for values in self.window_support_y.values()
+                for value in values
+            )
+        ):
+            if axis == "z" and any(
+                math.isclose(x, side_x, abs_tol=1e-4)
+                and any(
+                    math.isclose(y, value, abs_tol=1e-4)
+                    for value in self.window_support_y[face]
+                )
+                for face, side_x in (("front", self.p.width), ("back", 0.0))
+            ):
+                return BeamType.BRACE, face_name, False
+            return None, "", False
 
         proposed_type = None
         is_virtual = False
