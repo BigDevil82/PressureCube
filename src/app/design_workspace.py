@@ -285,7 +285,8 @@ def topology_badges(topology):
 
 def optimization_view(session, rows):
     if rows:
-        st.dataframe(rows, hide_index=True, width="stretch")
+        table = [{**row, "FEA 通过": "✓" if row["FEA 通过"] else "✗"} for row in rows]
+        st.dataframe(table, hide_index=True, width="stretch")
     else:
         st.info("当前模型尚无优化结果。")
     for key, label in (

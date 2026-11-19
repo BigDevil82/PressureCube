@@ -15,6 +15,7 @@ from src.app.chat_jobs import LABELS as JOB_LABELS
 from src.app.design_chat import (
     RANGES,
     ROOT,
+    UNRECOGNIZED_REQUEST,
     api_key,
     build_draft_model,
     chat_parameters,
@@ -332,7 +333,7 @@ def process_message(question, history, context, base, library, session, key):
             ):
                 answer = intent["text"]
             case _:
-                raise ValueError("未识别到有效请求，请换一种表述。")
+                raise ValueError(UNRECOGNIZED_REQUEST)
     except ValidationError as exc:
         answer = f"{validation_message(exc)} 未改动模型，请调整后重试。"
     except (ValueError, RuntimeError, KeyError, IndexError) as exc:
@@ -392,6 +393,10 @@ with chat_col:
     with st.container(height=PANEL_HEIGHT, border=True, key="conversation"):
         if not history and not question:
             st.markdown("**今天要设计什么样的舱体？**")
+            st.caption(
+                "支持参数化建模、静力与模态分析、结果查询，以及遗传算法（GA）迭代优化、"
+                "强化学习（PPO）策略推荐和截面分组优化。"
+            )
             st.caption("比如说：")
             st.caption(
                 "建一个长 9.6 米、宽 3.7 米、高 3.3 米的舱体，前面第 2、4 跨开窗。"

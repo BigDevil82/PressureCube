@@ -6,7 +6,7 @@ from unittest.mock import patch
 from jsonschema import ValidationError
 from streamlit.testing.v1 import AppTest
 
-from src.app.design_chat import prepare_draft, section_catalog
+from src.app.design_chat import prepare_draft, request_intent, section_catalog
 from src.app.parameter_editor import calculation_patch, model_patch, model_rows
 from src.app.parametric_helpers import default_ui_state
 from src.structure.section_assignment import BEAM_SECTION_TYPES
@@ -14,6 +14,30 @@ from src.structure.section_library import SectionLibrary, SectionType
 
 
 class DesignChatTest(unittest.TestCase):
+    @patch("src.app.design_chat.requests.post")
+    def test_invalid_intent_response_uses_plain_language(self, post):
+        post.return_value.json.return_value = {
+            "choices": [{"finish_reason": "stop", "message": {"content": ""}}]
+        }
+        with self.assertRaisesRegex(ValueError, "^没太理解您的意思，请换一种表述$"):
+            request_intent([], {}, "test")
+
+    @patch("src.app.design_chat.api_key", return_value="test")
+    @patch("src.app.design_chat.request_intent", return_value={"action": "unknown"})
+    def test_welcome_features_and_unknown_command(self, _intent, _key):
+        app = AppTest.from_file("app.py", default_timeout=30).run()
+        self.assertTrue(
+            any(
+                "遗传算法（GA）" in c.value and "强化学习（PPO）" in c.value
+                for c in app.caption
+            )
+        )
+        app.chat_input[0].set_value("不清楚的指令").run()
+        self.assertEqual(
+            app.session_state["design_history"][-1]["content"],
+            "没太理解您的意思，请换一种表述",
+        )
+
     @patch("src.app.design_chat.api_key", return_value="test")
     @patch("src.app.design_chat.request_intent")
     def test_confirm_applies_table_edits_and_keeps_invalid_draft(self, intent, _key):
@@ -235,6 +259,10 @@ class DesignChatTest(unittest.TestCase):
         self.assertTrue(any("主梁间距：0.95 m" in item.value for item in app.markdown))
         self.assertTrue(any("支撑梁：添加" in item.value for item in app.markdown))
         self.assertTrue(any("框架梁：BOX" in item.value for item in app.markdown))
+        self.assertEqual(app.dataframe[0].value["FEA 通过"].tolist(), ["✓"])
+        app.session_state["last_optimization_result"]["is_feasible"] = False
+        app.run()
+        self.assertEqual(app.dataframe[0].value["FEA 通过"].tolist(), ["✗"])
 
     @patch("src.app.design_chat.api_key", return_value="test")
     @patch("src.app.design_chat.request_intent")
