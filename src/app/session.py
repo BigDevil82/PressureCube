@@ -2,15 +2,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import streamlit as st
 
 from src.analysis.post_processor import DesignCheckResult
 from src.analysis.results import AnalysisResults, ModalAnalysisResults
 from src.structure.layout.params import BaseLayoutParameters
-from src.structure.section_library import SectionLibrary
 from src.structure.structural_model import StructuralModel
+
+if TYPE_CHECKING:
+    from src.structure.section_library import SectionLibrary
 
 
 @dataclass
@@ -122,4 +124,14 @@ class AppSession:
 
     @property
     def section_library(self) -> SectionLibrary | None:
-        return self.model_bundle.get("section_library")
+        from src.structure.section_library import SectionLibrary
+
+        bundle = self.model_bundle
+        library = bundle.get("section_library")
+        # A Streamlit reload can leave an instance of the previous library class in the session.
+        if library is not None and type(library) is not SectionLibrary:
+            library = SectionLibrary(library.file_path)
+            bundle["section_library"] = library
+            bundle["model"].section_lib = library
+            self._state["section_library"] = library
+        return library

@@ -133,7 +133,7 @@ def _build_design(
 def _section_counts(ruleset: SectionGroupingRuleset) -> dict[str, int]:
     lib = get_section_lib(ruleset.layout_strategy)
     return {
-        group_id: lib.section_counts[BEAM_SECTION_TYPES[beam_type]]
+        group_id: lib.section_count(BEAM_SECTION_TYPES[beam_type])
         for group_id, beam_type in ruleset.group_beam_types().items()
     }
 

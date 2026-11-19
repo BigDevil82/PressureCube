@@ -244,7 +244,7 @@ def _sample_group_section_indices(
     value_offset = 0
     max_groups_per_type = group_count_range[1]
     for beam_type in beam_types:
-        section_count = section_lib.section_counts[BEAM_SECTION_TYPES[beam_type]]
+        section_count = section_lib.section_count(BEAM_SECTION_TYPES[beam_type])
         for group_index in range(1, group_counts[beam_type] + 1):
             value = values[value_offset + group_index - 1]
             section_indices[f"{beam_type.name}-SG{group_index}"] = min(

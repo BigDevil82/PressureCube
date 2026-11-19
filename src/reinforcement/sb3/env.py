@@ -58,7 +58,7 @@ class SteelSectionOptEnvSB3(gym.Env):
         self.base_params = config.get("base_params")
         self.section_lib = get_section_lib(self.layout_strategy)
         self.sec_types = [SectionType.BOX, SectionType.H_MAIN, SectionType.H_SEC, SectionType.CHANNEL]
-        self.sec_counts = [self.section_lib.section_counts[t] for t in self.sec_types]
+        self.sec_counts = [self.section_lib.section_count(t) for t in self.sec_types]
         self.min_indices = np.asarray(config.get("min_section_indices", [0, 0, 0, 0]), dtype=np.int64)
         self.max_indices = np.array(self.sec_counts, dtype=np.int64) - 1
 
@@ -124,7 +124,7 @@ class SteelSectionOptEnvSB3(gym.Env):
         for sec_type in self.sec_types:
             sections = [
                 self.section_lib.get_section(sec_type, i)
-                for i in range(self.section_lib.section_counts[sec_type])
+                for i in range(self.section_lib.section_count(sec_type))
             ]
             areas = [s.area for s in sections]
             Ixs = [s.Ix for s in sections]

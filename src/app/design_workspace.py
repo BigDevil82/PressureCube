@@ -75,7 +75,7 @@ def model_summary(session):
         "opening_panels": sum(p.panel_type == "opening" for p in model.plates.values()),
         "sections": {
             name: session.section_library.get_section(
-                BEAM_SECTION_TYPES[group.beam_type], group.section_index
+                group.section_type, group.section_index
             ).name
             for name, group in model.section_assignment.groups.items()
         },

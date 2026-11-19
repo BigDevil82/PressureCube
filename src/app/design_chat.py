@@ -77,7 +77,7 @@ def prepare_draft(patch, base, library):
         if not math.isfinite(draft[key]):
             raise ValueError("建模尺寸和间距必须为有限数值。")
     for key, kind in SECTION_KEYS.items():
-        if draft[key] >= len(library._sections[BEAM_SECTION_TYPES[kind]]):
+        if draft[key] >= library.section_count(BEAM_SECTION_TYPES[kind]):
             raise ValueError(f"{key} 超出当前截面库的索引范围。")
         draft[key] = int(draft[key])
     if draft["W"] / 2 <= draft["beam_spacing"]:
@@ -107,7 +107,7 @@ def chat_parameters(values):
 
 def section_catalog(library):
     return {
-        k: [s.name for s in library._sections[BEAM_SECTION_TYPES[kind]]]
+        k: [s.name for s in library.get_sections(BEAM_SECTION_TYPES[kind])]
         for k, kind in SECTION_KEYS.items()
     }
 

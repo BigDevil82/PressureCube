@@ -44,6 +44,6 @@ def assign_beam_groups(model: StructuralModel, ruleset: SectionGroupingRuleset) 
 def section_counts_for_groups(ruleset: SectionGroupingRuleset, section_lib: SectionLibrary) -> list[int]:
     group_types = ruleset.group_beam_types()
     return [
-        section_lib.section_counts[BEAM_SECTION_TYPES[group_types[group_id]]]
+        section_lib.section_count(BEAM_SECTION_TYPES[group_types[group_id]])
         for group_id in ruleset.group_ids()
     ]

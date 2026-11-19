@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import Any, Literal, Sequence
+from typing import TYPE_CHECKING, Any, Literal, Sequence
 
 import numpy as np
 
@@ -14,9 +14,11 @@ from src.structure.layout.params import (
     ResearchLayoutParameters,
 )
 from src.structure.section_assignment import BEAM_SECTION_TYPES, SectionAssignment, zero_assignment
-from src.structure.section_library import SectionLibrary
 from src.structure.structural_design import StructuralDesign
 from src.structure.structural_model import StructuralModel
+
+if TYPE_CHECKING:
+    from src.structure.section_library import SectionLibrary
 
 
 @dataclass(frozen=True)
@@ -214,8 +216,10 @@ _SECTION_LIB_CACHE: dict[str, SectionLibrary] = {}
 
 
 def get_section_lib(layout_strategy: str = "research", file_path: str | None = None) -> SectionLibrary:
+    from src.structure.section_library import SectionLibrary
+
     resolved_path = file_path or get_layout_adapter(layout_strategy).default_section_lib_path
-    if resolved_path not in _SECTION_LIB_CACHE:
+    if type(_SECTION_LIB_CACHE.get(resolved_path)) is not SectionLibrary:
         _SECTION_LIB_CACHE[resolved_path] = SectionLibrary(resolved_path)
     return _SECTION_LIB_CACHE[resolved_path]
 
@@ -555,7 +559,7 @@ def _group_section_features(
         lib.get_section(section_type, group.section_index)
         for group in groups
     ]
-    section_count = lib.section_counts[section_type]
+    section_count = lib.section_count(section_type)
 
     areas = np.array([section.area * 1e4 for section in values], dtype=float)
     ixs = np.array([section.Ix * 1e8 for section in values], dtype=float)

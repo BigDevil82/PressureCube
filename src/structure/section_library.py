@@ -54,17 +54,23 @@ class SectionLibrary:
 
     def __init__(self, file_path: str = "src/data/steel_sections.json"):
         self.file_path = file_path
-        self._sections: Dict[SectionType, List[SectionProperties]] = {t: [] for t in SectionType}
+        self._sections: Dict[str, List[SectionProperties]] = {t.name: [] for t in SectionType}
         self._load_from_json(file_path)
 
     @property
     def section_counts(self) -> Dict[SectionType, int]:
         """返回每种截面的数量"""
-        return {s_type: len(secs) for s_type, secs in self._sections.items()}
+        return {s_type: self.section_count(s_type) for s_type in SectionType}
+
+    def get_sections(self, s_type: SectionType) -> List[SectionProperties]:
+        """Look up a section family by name, independent of enum class identity."""
+        return self._sections[s_type.name]
+
+    def section_count(self, s_type: SectionType) -> int:
+        return len(self.get_sections(s_type))
 
     def get_section(self, s_type: SectionType, index: int) -> SectionProperties:
-        """安全获取截面，越界则返回默认或抛出异常"""
-        return self._sections[s_type][index]
+        return self.get_sections(s_type)[index]
 
     def _calc_J_box(self, B: float, t: float) -> float:
         """
@@ -103,7 +109,7 @@ class SectionLibrary:
             # 计算 J
             j_val = self._calc_J_box(b_val, t_val)
 
-            self._sections[SectionType.BOX].append(
+            self.get_sections(SectionType.BOX).append(
                 BoxSection(
                     idx=i,
                     name=f"BOX-{int(item['边长B mm'])}x{int(item['壁厚t mm'])}",
@@ -139,7 +145,7 @@ class SectionLibrary:
             # 计算 J
             j_val = self._calc_J_open(H=h_m, B=b_m, tw=tw_m, tf=tf_m)
 
-            self._sections[SectionType.CHANNEL].append(
+            self.get_sections(SectionType.CHANNEL).append(
                 ChannelSection(
                     idx=i,
                     name=f"C-{h}x{b}x{d}",
@@ -169,7 +175,7 @@ class SectionLibrary:
                 # 计算 J
                 j_val = self._calc_J_open(H=h_m, B=b_m, tw=tw_m, tf=tf_m)
 
-                self._sections[target_type].append(
+                self.get_sections(target_type).append(
                     HShapeSection(
                         idx=i,
                         name=f"H-{item['截面公称尺寸H mm']}x{item['截面公称尺寸B mm']}",

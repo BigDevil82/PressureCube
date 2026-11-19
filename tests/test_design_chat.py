@@ -1,15 +1,37 @@
 import unittest
+from enum import Enum
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from jsonschema import ValidationError
 from streamlit.testing.v1 import AppTest
 
-from src.app.design_chat import prepare_draft
+from src.app.design_chat import prepare_draft, section_catalog
 from src.app.parametric_helpers import default_ui_state
-from src.structure.section_library import SectionLibrary
+from src.structure.section_assignment import BEAM_SECTION_TYPES
+from src.structure.section_library import SectionLibrary, SectionType
 
 
 class DesignChatTest(unittest.TestCase):
+    def test_catalog_accepts_section_types_from_a_different_import(self):
+        library = SectionLibrary()
+        imported_again = Enum("SectionType", {t.name: t.value for t in SectionType})
+        self.assertNotEqual(imported_again.BOX, SectionType.BOX)
+        expected = section_catalog(library)
+        new_mapping = {
+            kind: imported_again[section.name]
+            for kind, section in BEAM_SECTION_TYPES.items()
+        }
+        with patch.dict(BEAM_SECTION_TYPES, new_mapping):
+            self.assertEqual(section_catalog(library), expected)
+            self.assertEqual(
+                prepare_draft({}, default_ui_state(), library)["frame_idx"], 2
+            )
+        self.assertIs(
+            library.get_section(imported_again.BOX, 0),
+            library.get_section(SectionType.BOX, 0),
+        )
+
     @patch("src.app.design_chat.api_key", return_value="test")
     @patch("src.app.design_chat.request_intent")
     def test_default_model_request_accepts_empty_patch_and_resets_from_current_model(
@@ -198,6 +220,17 @@ class DesignChatTest(unittest.TestCase):
 
         app.switch_page("app.py").run()
         self.assertFalse(app.exception)
+        bundle = app.session_state["app_model_bundle"]
+        old_model = bundle["model"]
+        old_analysis = app.session_state["app_analysis_state"]
+        bundle["section_library"] = SimpleNamespace(
+            file_path=bundle["section_library"].file_path
+        )
+        app.run()
+        self.assertFalse(app.exception)
+        self.assertIsInstance(bundle["section_library"], SectionLibrary)
+        self.assertIs(old_model.section_lib, bundle["section_library"])
+        self.assertIs(app.session_state["app_analysis_state"], old_analysis)
         app.radio(key="workspace_view").set_value("分析").run()
         self.assertFalse(app.exception)
         self.assertTrue(any(m.label == "最大位移" for m in app.metric))

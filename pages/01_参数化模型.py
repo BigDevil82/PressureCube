@@ -119,10 +119,10 @@ with st.sidebar:
     )
 
     st.subheader("🔩 截面选择")
-    box_sections = section_library._sections[SectionType.BOX]
-    h_main_sections = section_library._sections[SectionType.H_MAIN]
-    h_sec_sections = section_library._sections[SectionType.H_SEC]
-    channel_sections = section_library._sections[SectionType.CHANNEL]
+    box_sections = section_library.get_sections(SectionType.BOX)
+    h_main_sections = section_library.get_sections(SectionType.H_MAIN)
+    h_sec_sections = section_library.get_sections(SectionType.H_SEC)
+    channel_sections = section_library.get_sections(SectionType.CHANNEL)
 
     frame_idx = st.selectbox(
         "边框梁 (Frame)",
