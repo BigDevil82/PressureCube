@@ -256,20 +256,23 @@ if action in ("reset", "cancel_draft"):
 
 chat_col, work_col = st.columns([5, 7], gap="large")
 with chat_col:
-    heading, actions = st.columns([4, 1], vertical_alignment="center")
-    heading.subheader("设计对话")
-    actions.button(
-        ":material/add:",
-        help="新对话",
-        on_click=queue_action,
-        args=("reset",),
-        disabled=not (
-            history
-            or question
-            or st.session_state.get("design_draft")
-            or st.session_state.get("design_job")
-        ),
-    )
+    with st.container(
+        horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"
+    ):
+        st.subheader("设计对话", width="content")
+        st.button(
+            ":material/add:",
+            key="new_conversation",
+            help="新对话",
+            on_click=queue_action,
+            args=("reset",),
+            disabled=not (
+                history
+                or question
+                or st.session_state.get("design_draft")
+                or st.session_state.get("design_job")
+            ),
+        )
 
     with st.container(height=480, border=True, key="conversation"):
         if not history and not question:
