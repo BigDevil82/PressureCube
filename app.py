@@ -83,7 +83,7 @@ def describe_fields(values, catalog):
         elif key in SECTION_KEYS:
             value = catalog[key][value]
         elif key == "add_brace":
-            value = "开启" if value else "关闭"
+            value = "添加" if value else "不添加"
         fields[label] = str(value)
     return fields
 

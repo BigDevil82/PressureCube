@@ -276,7 +276,7 @@ def topology_badges(topology):
             value = topology[key]
             if key == "add_support_beam":
                 st.badge(
-                    f"{label}：{'开启' if value else '关闭'}",
+                    f"{label}：{'添加' if value else '不添加'}",
                     color="green" if value else "gray",
                 )
             else:

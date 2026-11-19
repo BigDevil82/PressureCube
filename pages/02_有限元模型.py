@@ -130,7 +130,7 @@ with col1:
             st.write(f"布局模式: {'工程版' if isinstance(params, EngineeringLayoutParameters) else '研究版'}")
             st.write(f"尺寸: {params.length:.2f} × {params.width:.2f} × {params.height:.2f} m")
             st.write(f"主梁间距: {params.main_beam_spacing:.2f} m")
-            st.write(f"支撑梁: {'开启' if params.add_support_beam else '关闭'}")
+            st.write(f"支撑梁: {'添加' if params.add_support_beam else '不添加'}")
             if isinstance(params, EngineeringLayoutParameters):
                 st.write(f"支撑梁最大间距: {params.support_beam_max_spacing:.2f} m")
         with summary_col2:

@@ -174,6 +174,7 @@ class DesignChatTest(unittest.TestCase):
         )
         self.assertFalse(app.get("json"))
         self.assertTrue(any("主梁间距：0.95 m" in item.value for item in app.markdown))
+        self.assertTrue(any("支撑梁：添加" in item.value for item in app.markdown))
         self.assertTrue(any("框架梁：BOX" in item.value for item in app.markdown))
 
     @patch("src.app.design_chat.api_key", return_value="test")
