@@ -15,6 +15,33 @@ from src.structure.section_library import SectionLibrary, SectionType
 
 class DesignChatTest(unittest.TestCase):
     @patch("src.app.design_chat.requests.post")
+    def test_ppo_aliases_are_routed_to_strategy_recommendation(self, post):
+        import json
+
+        for kind in ("强化学习优化", "RL", "PPO", "策略推荐"):
+            with self.subTest(kind=kind):
+                post.return_value.json.return_value = {
+                    "choices": [
+                        {
+                            "finish_reason": "stop",
+                            "message": {
+                                "content": json.dumps(
+                                    {
+                                        "action": "job",
+                                        "kind": kind,
+                                        "options": {"max_steps": 5},
+                                    }
+                                )
+                            },
+                        }
+                    ]
+                }
+                self.assertEqual(
+                    request_intent([], {}, "test"),
+                    {"action": "job", "kind": "recommend", "options": {"max_steps": 5}},
+                )
+
+    @patch("src.app.design_chat.requests.post")
     def test_invalid_intent_response_uses_plain_language(self, post):
         post.return_value.json.return_value = {
             "choices": [{"finish_reason": "stop", "message": {"content": ""}}]

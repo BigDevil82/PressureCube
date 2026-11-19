@@ -17,6 +17,16 @@ from src.structure.structural_model import StructuralModel
 
 ROOT = Path(__file__).resolve().parents[2]
 UNRECOGNIZED_REQUEST = "没太理解您的意思，请换一种表述"
+PPO_ALIASES = {
+    "rl",
+    "ppo",
+    "reinforcement learning",
+    "reinforcement_learning",
+    "强化学习",
+    "强化学习优化",
+    "策略推荐",
+    "策略优化",
+}
 SECTION_KEYS = dict(
     zip(
         ("frame_idx", "main_idx", "sec_idx", "brace_idx"),
@@ -148,7 +158,13 @@ frame_idx/main_idx/sec_idx/brace_idx 是截面目录中从0开始的索引。目
 可用 kind 和参数范围见 job_fields。static 的工况 dead/live/pressure/strength/service 分别是恒载/活载/内压/强度组合/使用或位移组合。
 如果当前没有模型，用户明确要求运行计算时仍返回 job；程序会先让用户确认默认建模参数。
 提到待确认的模型或计算时，让用户检查右侧参数并点击按钮，不要要求用户在对话里回复确认。
-modal 是模态分析。ga 是迭代优化；recommend 是策略推荐；discover 是单独离线分组；grouped 是完整截面分组优化。
+modal 是模态分析。ga 是遗传算法（GA）迭代优化；recommend 是强化学习（PPO）策略推荐；
+discover 是单独离线分组；grouped 是完整截面分组优化。
+运行“强化学习优化”“RL 优化”“PPO 优化”或“策略推荐”都是同一种现有功能，统一返回 kind="recommend"。
+示例：“用强化学习优化”→ {"action":"job","kind":"recommend","options":{}}；
+“用 PPO 优化，推荐 5 步”→ {"action":"job","kind":"recommend","options":{"max_steps":5}}。
+只问是否支持强化学习时直接回答：支持使用已训练的 PPO 策略做推荐；不要创建任务。
+不支持在工作台训练新策略，这与运行已训练策略优化不同。即使旧对话曾说不支持强化学习，也以此定义为准。
 eval_mode 为 surrogate（代理）或 fea（有限元）；group_counts 顺序是框架、主梁、次梁、支撑。
 inner pressure 用 pressure_kpa（kPa），网格 mesh_size 用米。只传用户显式给出的选项；默认值由程序填补。
 需要建模后再计算时先返回建模草案，不要声称后续计算已安排，提示生成后再提出计算指令。
@@ -190,6 +206,9 @@ scope 可用 model 或 mesh，kind 可用 node/beam/plate。分析极值的节�
         intent = json.loads(choice["message"]["content"])
         if not isinstance(intent, dict):
             raise TypeError
+        kind = intent.get("kind")
+        if isinstance(kind, str) and kind.strip().casefold() in PPO_ALIASES:
+            intent["kind"] = "recommend"
         return intent
     except requests.HTTPError as exc:
         raise ValueError(
