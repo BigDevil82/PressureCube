@@ -14,17 +14,10 @@ if str(ROOT) not in sys.path:
 
 from src.app.section_grouping_visualization import build_section_grouping_figure
 from src.app.session import AppSession
-from src.optimization.grouped_workflow import section_result_rows, validate_and_repair
-from src.optimization.parallel_ga import ParallelGAOptimizer
+from src.app.design_jobs import discover_groups, run_grouped
+from src.optimization.grouped_workflow import section_result_rows
 from src.structure.enums import BeamType
-from src.structure.section_assignment import BEAM_SECTION_TYPES
-from src.structure.section_grouping.discovery import (
-    SectionGroupingDiscoveryConfig,
-    build_rules_from_random_topology_samples,
-)
 
-GROUPED_SURROGATE_PATH = "src/data/engineering_group_model.pkl"
-MESH_SIZE = 0.5
 
 st.set_page_config(layout="wide", page_title="截面分组设计")
 st.title("截面分组设计与优化")
@@ -38,7 +31,6 @@ if not session.has_model():
 params = session.params
 model = session.model
 grouping = session.grouping
-layout_strategy = params.layout_strategy
 
 
 class StreamlitLogBuffer(StringIO):
@@ -59,15 +51,6 @@ def _format_log(text: str) -> str:
         r"优化轮次 \1/\2：当前推荐质量=\3 kg，约束满足候选=\4/\5",
         text,
     )
-
-
-def _current_sections() -> list[int]:
-    assignment = model.section_assignment
-    sections = []
-    for beam_type in sorted(BEAM_SECTION_TYPES, key=lambda item: int(item.value)):
-        group = next(group for group in assignment.groups.values() if group.beam_type == beam_type)
-        sections.append(group.section_index)
-    return sections
 
 
 def _prototype_rows(ruleset):
@@ -142,30 +125,12 @@ with st.expander("规则发现参数", expanded=grouping.ruleset is None):
 
 run_discovery = st.button("运行离线分组", type="primary", use_container_width=True)
 if run_discovery:
-    config = SectionGroupingDiscoveryConfig(
-        n_groups_by_type={
-            BeamType.FRAME: frame_groups,
-            BeamType.MAIN: main_groups,
-            BeamType.SECONDARY: secondary_groups,
-            BeamType.BRACE: brace_groups,
-        },
-        description="Streamlit offline grouping discovery",
-    )
-    geometry = {"L": params.length, "W": params.width, "H": params.height}
     progress = st.progress(0, text="正在准备代表模型...")
     with ThreadPoolExecutor(max_workers=1) as executor:
         future = executor.submit(
-            build_rules_from_random_topology_samples,
-            geometry=geometry,
-            pressure=pressure_kpa * 1000.0,
-            sections=_current_sections(),
-            layout_strategy=layout_strategy,
-            discovery_config=config,
-            n_samples=int(n_samples),
-            seed=int(discovery_seed),
-            mesh_size=MESH_SIZE,
-            n_jobs=int(discovery_jobs),
-            base_params=params,
+            discover_groups, model, pressure_pa=pressure_kpa * 1000.0,
+            n_samples=int(n_samples), seed=int(discovery_seed), n_jobs=int(discovery_jobs),
+            group_counts=[frame_groups, main_groups, secondary_groups, brace_groups],
         )
         progress_value = 5
         while not future.done():
@@ -220,42 +185,14 @@ run_optimization = st.button(
 )
 log_box = st.empty()
 if run_optimization:
-    surrogate_path = GROUPED_SURROGATE_PATH if eval_mode == "surrogate" else None
-    if surrogate_path and not Path(surrogate_path).exists():
-        st.error(f"未找到分组代理模型：{surrogate_path}")
-        st.stop()
-
-    optimizer = ParallelGAOptimizer(
-        pop_size=int(pop_size),
-        n_generations=int(generations),
-        n_jobs=int(ga_jobs),
-        seed=int(ga_seed),
-        eval_mode=eval_mode,
-        surrogate_path=surrogate_path,
-        layout_strategy=layout_strategy,
-        section_group_rules=ruleset,
-        base_params=params,
-        mesh_size=MESH_SIZE,
-    )
-    geometry = {
-        "L": params.length,
-        "W": params.width,
-        "H": params.height,
-        "pressure": pressure_kpa * 1000.0,
-    }
     log_buffer = StreamlitLogBuffer(log_box)
-    with st.spinner("正在执行分组迭代优化..."):
+    with st.spinner("正在执行分组迭代优化与有限元校核..."):
         with redirect_stdout(log_buffer):
-            ga_result = optimizer.optimize(geometry, verbose=True)
-
-    with st.spinner("正在进行最终方案有限元校核..."):
-        grouping.optimization_result = validate_and_repair(
-            ga_result,
-            ruleset,
-            params,
-            pressure_kpa * 1000.0,
-            MESH_SIZE,
-        )
+            grouping.optimization_result = run_grouped(
+                params, ruleset, pressure_pa=pressure_kpa * 1000.0,
+                eval_mode=eval_mode, pop_size=int(pop_size), generations=int(generations),
+                n_jobs=int(ga_jobs), seed=int(ga_seed),
+            )
     st.success("分组优化与有限元校核完成。")
 
 result = grouping.optimization_result

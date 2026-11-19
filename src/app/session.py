@@ -96,6 +96,7 @@ class AppSession:
         if previous_signature != signature:
             self.reset_analysis()
             self.reset_grouping()
+            self._state.pop("workspace_job_log", None)
             for key in ("last_optimization_result", "last_rl_optimization_result"):
                 result = self._state.get(key)
                 if (

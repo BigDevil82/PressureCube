@@ -25,6 +25,91 @@ class DesignChatTest(unittest.TestCase):
 
     @patch("src.app.design_chat.api_key", return_value="test")
     @patch("src.app.design_chat.request_intent")
+    def test_home_runs_jobs_and_renders_results_without_navigation(self, intent, _key):
+        app = AppTest.from_file("app.py", default_timeout=40).run()
+
+        def say(question, command=None):
+            if command is not None:
+                intent.return_value = command
+            app.chat_input[0].set_value(question).run()
+            self.assertFalse(app.exception)
+
+        say("建模", {"action": "draft", "patch": {"L": 8.0}})
+        say("确认生成")
+        say(
+            "做使用组合静力",
+            {
+                "action": "job",
+                "kind": "static",
+                "options": {"load_case": "service", "pressure_kpa": 25},
+            },
+        )
+        self.assertFalse(app.session_state["app_analysis_state"].analysis_done)
+        say("试图自动确认", {"action": "confirm"})
+        self.assertFalse(app.session_state["app_analysis_state"].analysis_done)
+        say("确认运行")
+        self.assertEqual(
+            app.session_state["app_analysis_state"].result_settings["pressure_pa"],
+            25000,
+        )
+        self.assertTrue(any(m.label == "最大位移" for m in app.metric))
+        say(
+            "看板应力",
+            {
+                "action": "view",
+                "target": "分析",
+                "chart": "plate_stress",
+                "component": "von_mises",
+            },
+        )
+        self.assertEqual(app.selectbox[0].value, "plate_stress")
+
+        say(
+            "算前两阶模态",
+            {"action": "job", "kind": "modal", "options": {"num_modes": 2}},
+        )
+        say("确认运行")
+        self.assertEqual(
+            len(app.session_state["app_analysis_state"].modal_results.frequencies_hz), 2
+        )
+        say("看第二阶", {"action": "view", "target": "分析", "mode": 2})
+        self.assertEqual(app.selectbox[0].value, 2)
+
+        ga = {
+            "initial_mass": 1000,
+            "optimal_mass": 900,
+            "mass_reduction_pct": 10,
+            "u_sigma": 0.8,
+            "u_delta": 0.9,
+            "is_feasible": True,
+            "pressure_pa": 25000,
+            "topology": {
+                "main_beam_spacing": 0.95,
+                "support_beam_max_spacing": 0.75,
+                "add_support_beam": True,
+            },
+            "sections": {
+                "FRAME-SG1": 2,
+                "MAIN-SG1": 8,
+                "SECONDARY-SG1": 7,
+                "BRACE-SG1": 14,
+            },
+        }
+        with patch("src.app.design_jobs.run_ungrouped_ga", return_value=ga) as run:
+            say(
+                "用代理模型优化两轮",
+                {"action": "job", "kind": "ga", "options": {"generations": 2}},
+            )
+            run.assert_not_called()
+            say("确认运行")
+            self.assertEqual(run.call_args.kwargs["generations"], 2)
+        self.assertEqual(app.radio(key="workspace_view").value, "优化")
+        self.assertEqual(
+            app.session_state["last_optimization_result"]["optimal_mass"], 900
+        )
+
+    @patch("src.app.design_chat.api_key", return_value="test")
+    @patch("src.app.design_chat.request_intent")
     def test_chat_draft_confirmation_and_page_handoff(self, intent, _key):
         app = AppTest.from_file("app.py", default_timeout=30).run()
         self.assertFalse(app.exception)

@@ -1,4 +1,3 @@
-import importlib
 import re
 import sys
 from contextlib import redirect_stdout
@@ -11,10 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-ENGINEERING_SURROGATE_PATH = "src/data/engineering_model.pkl"
-PPO_ENGINEER_PATH = "src/data/ppo_engineer.zip"
-
 import src
+from src.app.design_jobs import optimized_parameters, run_recommendation, run_ungrouped_ga
 from src.app.model_visualization import build_structure_figure
 from src.app.parametric_helpers import build_engineering_preview, hydrate_defaults
 from src.app.session import AppSession
@@ -256,43 +253,12 @@ def format_optimization_log(text: str) -> str:
     return text
 
 
-def section_idx(result, beam_type: BeamType) -> int:
-    return result.optimal_section_indices_by_group[f"{beam_type.name}-SG1"]
-
-
-def apply_optimization_result(result):
-    st.session_state["pending_optimization_update"] = {
-        "beam_spacing": float(result.optimal_topology["main_beam_spacing"]),
-        "support_beam_max_spacing": float(result.optimal_topology["support_beam_max_spacing"]),
-        "add_brace": bool(result.optimal_topology["add_support_beam"]),
-        "frame_idx": section_idx(result, BeamType.FRAME),
-        "main_idx": section_idx(result, BeamType.MAIN),
-        "sec_idx": section_idx(result, BeamType.SECONDARY),
-        "brace_idx": section_idx(result, BeamType.BRACE),
-    }
-
-
-def apply_rl_result(sections, topology):
-    st.session_state["pending_optimization_update"] = {
-        "beam_spacing": float(topology["main_beam_spacing"]),
-        "support_beam_max_spacing": float(topology["support_beam_max_spacing"]),
-        "add_brace": bool(topology["add_support_beam"]),
-        "frame_idx": int(sections[0]),
-        "main_idx": int(sections[1]),
-        "sec_idx": int(sections[2]),
-        "brace_idx": int(sections[3]),
-    }
-
-
-def finalize_ungrouped_result(params, pressure, topology, sections, mesh_size):
-    finalization = importlib.import_module("src.optimization.finalization")
-    return finalization.finalize_ungrouped_design(
-        params=params,
-        pressure=pressure,
-        topology=topology,
-        sections=sections,
-        mesh_size=mesh_size,
-    )
+def store_optimization(key, result, log):
+    log_key = "last_ga_optimization_log" if key == "last_optimization_result" else "last_rl_optimization_log"
+    st.session_state[key] = result
+    st.session_state[log_key] = log
+    st.session_state["pending_optimization_update"] = optimized_parameters(result)
+    st.session_state["pending_result_binding"] = key
 
 
 def topology_result_rows(topology):
@@ -331,32 +297,6 @@ def section_result_rows(sections):
         }
         for beam_type, index in zip(beam_types, indices)
     ]
-
-
-def load_ga_optimizer():
-    module_names = [
-        "src.optimization.parallel_ga",
-        "src.analysis.evaluator",
-        "src.analysis.surrogate_model",
-        "src.optimization.design_space",
-    ]
-    for module_name in module_names:
-        sys.modules.pop(module_name, None)
-    parallel_ga_mod = importlib.import_module("src.optimization.parallel_ga")
-    return parallel_ga_mod.ParallelGAOptimizer
-
-
-def load_rl_optimizer():
-    module_names = [
-        "src.reinforcement.sb3.optimize",
-        "src.reinforcement.sb3.env",
-        "src.analysis.evaluator",
-        "src.analysis.surrogate_model",
-        "src.optimization.design_space",
-    ]
-    for module_name in module_names:
-        sys.modules.pop(module_name, None)
-    return importlib.import_module("src.reinforcement.sb3.optimize")
 
 
 st.divider()
@@ -403,60 +343,15 @@ with ga_tab:
 
     if run_optimization:
         pressure_pa = float(opt_pressure_kpa) * 1000.0
-        geometry = {"L": float(length), "W": float(width), "H": float(height), "pressure": pressure_pa}
-        session.analysis.pressure_pa = int(pressure_pa)
-        ParallelGAOptimizer = load_ga_optimizer()
-        optimizer = ParallelGAOptimizer(
-            pop_size=int(opt_pop_size),
-            n_generations=int(opt_generations),
-            n_jobs=int(opt_n_jobs),
-            seed=int(opt_seed),
-            eval_mode=opt_eval_mode,
-            surrogate_path=(ENGINEERING_SURROGATE_PATH if opt_eval_mode == "surrogate" else None),
-            layout_strategy="engineering",
-            base_params=params,
-            mesh_size=float(opt_mesh_size),
-        )
-
         log_buffer = StreamlitLogBuffer(log_box)
-        with st.spinner("正在执行迭代优化..."):
+        with st.spinner("正在执行迭代优化并进行有限元校核..."):
             with redirect_stdout(log_buffer):
-                result = optimizer.optimize(geometry, verbose=True)
-
-        beam_types = [BeamType.FRAME, BeamType.MAIN, BeamType.SECONDARY, BeamType.BRACE]
-        final = finalize_ungrouped_result(
-            params,
-            pressure_pa,
-            result.optimal_topology,
-            [section_idx(result, beam_type) for beam_type in beam_types],
-            float(opt_mesh_size),
-        )
-        result.optimal_section_indices_by_group = {
-            f"{beam_type.name}-SG1": section_index
-            for beam_type, section_index in zip(beam_types, final["sections"])
-        }
-        result.optimal_mass = final["mass"]
-        result.mass_reduction_pct = (result.initial_mass - final["mass"]) / result.initial_mass * 100
-        result.u_sigma = final["u_sigma"]
-        result.u_delta = final["u_delta"]
-        result.is_feasible = final["feasible"]
-
-        apply_optimization_result(result)
-        st.session_state["last_ga_optimization_log"] = log_buffer.render_text()
-        st.session_state["last_optimization_result"] = {
-            "pressure_pa": pressure_pa,
-            "initial_mass": result.initial_mass,
-            "optimal_mass": result.optimal_mass,
-            "mass_reduction_pct": result.mass_reduction_pct,
-            "u_sigma": result.u_sigma,
-            "u_delta": result.u_delta,
-            "is_feasible": result.is_feasible,
-            "topology": result.optimal_topology,
-            "sections": result.optimal_section_indices_by_group,
-            "n_evaluations": result.n_evaluations,
-            "time_seconds": result.time_seconds,
-        }
-        st.session_state["pending_result_binding"] = "last_optimization_result"
+                result = run_ungrouped_ga(
+                    params, pressure_pa=pressure_pa, mesh_size=float(opt_mesh_size),
+                    eval_mode=opt_eval_mode, pop_size=int(opt_pop_size), generations=int(opt_generations),
+                    n_jobs=int(opt_n_jobs), seed=int(opt_seed),
+                )
+        store_optimization("last_optimization_result", result, log_buffer.render_text())
         summary_box.success("优化完成，页面参数已更新为最优方案。")
         st.rerun()
 
@@ -517,63 +412,14 @@ with rl_tab:
     if run_rl:
         pressure_pa = float(rl_pressure_kpa) * 1000.0
         session.analysis.pressure_pa = int(pressure_pa)
-        rl_mod = load_rl_optimizer()
-        init_topology = {
-            "main_beam_spacing": float(beam_spacing),
-            "support_beam_max_spacing": float(support_beam_max_spacing),
-            "add_support_beam": bool(add_brace),
-        }
-        init_sections = [int(frame_idx), int(main_idx), int(sec_idx), int(brace_idx)]
-        eval_name = "代理模型" if rl_eval_mode == "surrogate" else "有限元"
-
         log_buffer = StreamlitLogBuffer(rl_log_box)
-        with st.spinner(f"正在基于{eval_name}执行策略推荐并进行有限元校核..."):
+        with st.spinner("正在执行策略推荐并进行有限元校核..."):
             with redirect_stdout(log_buffer):
-                rl_result = rl_mod.optimize_structure(
-                    model_path=PPO_ENGINEER_PATH,
-                    L=float(length),
-                    W=float(width),
-                    H=float(height),
-                    pressure=pressure_pa,
-                    init_sections=init_sections,
-                    init_topology=init_topology,
-                    eval_mode=rl_eval_mode,
-                    surrogate_path=(ENGINEERING_SURROGATE_PATH if rl_eval_mode == "surrogate" else None),
-                    layout_strategy="engineering",
-                    max_steps=int(rl_max_steps),
-                    mesh_size=float(rl_fea_mesh_size),
-                    seed=int(rl_seed),
-                    deterministic=True,
-                    base_params=params,
-                    verbose=True,
+                result = run_recommendation(
+                    model, pressure_pa=pressure_pa, mesh_size=float(rl_fea_mesh_size),
+                    eval_mode=rl_eval_mode, max_steps=int(rl_max_steps), seed=int(rl_seed),
                 )
-                fea_result = finalize_ungrouped_result(
-                    params,
-                    pressure_pa,
-                    rl_result.topology,
-                    rl_result.sections,
-                    float(rl_fea_mesh_size),
-                )
-
-        apply_rl_result(fea_result["sections"], fea_result["topology"])
-        st.session_state["last_rl_optimization_log"] = log_buffer.render_text()
-        st.session_state["last_rl_optimization_result"] = {
-            "pressure_pa": pressure_pa,
-            "eval_mass": rl_result.mass,
-            "eval_u_sigma": rl_result.u_sigma,
-            "eval_u_delta": rl_result.u_delta,
-            "eval_feasible": rl_result.feasible,
-            "eval_mode": rl_eval_mode,
-            "fea_mass": fea_result["mass"],
-            "fea_u_sigma": fea_result["u_sigma"],
-            "fea_u_delta": fea_result["u_delta"],
-            "fea_feasible": fea_result["feasible"],
-            "sections": fea_result["sections"],
-            "topology": fea_result["topology"],
-            "steps": rl_result.steps,
-            "selected_step": getattr(rl_result, "selected_step", rl_result.steps),
-        }
-        st.session_state["pending_result_binding"] = "last_rl_optimization_result"
+        store_optimization("last_rl_optimization_result", result, log_buffer.render_text())
         rl_summary_box.success("推荐完成，页面参数已更新为校核后的推荐方案。")
         st.rerun()
 

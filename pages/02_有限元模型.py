@@ -9,7 +9,7 @@ if str(ROOT) not in sys.path:
 
 import src
 from src.analysis.post_processor import DesignCheckResult
-from src.analysis.workflows import run_modal_workflow, run_static_workflow
+from src.app.design_jobs import solve_analysis
 from src.app.model_visualization import build_structure_figure
 from src.app.result_visualization import build_modal_result_figure, build_static_result_figure
 from src.app.session import AppSession
@@ -184,36 +184,12 @@ with col2:
 
 if run_analysis:
     try:
-        if analysis.analysis_type == "静力分析":
-            with st.spinner("🔄 正在生成网格并运行静力分析..."):
-                meshed_model, results, stats, case_name = run_static_workflow(
-                    model=model,
-                    mesh_size=analysis.mesh_size,
-                    load_case=analysis.load_case,
-                    pressure_pa=analysis.pressure_pa,
-                )
-            analysis.meshed_model = meshed_model
-            analysis.analysis_results = results
-            analysis.analysis_stats = stats
-            analysis.modal_results = None
-            analysis.case_name = case_name
-            analysis.analysis_done = True
-            st.success(f"✅ 静力分析完成！工况: {case_name}")
-        else:
-            with st.spinner("🔄 正在生成网格并运行模态分析..."):
-                meshed_model, modal_results = run_modal_workflow(
-                    model=model,
-                    mesh_size=analysis.mesh_size,
-                    num_modes=analysis.num_modes,
-                )
-            analysis.meshed_model = meshed_model
-            analysis.modal_results = modal_results
-            analysis.analysis_results = None
-            analysis.analysis_stats = None
-            analysis.case_name = ""
-            analysis.analysis_done = True
-            st.success(f"✅ 模态分析完成！共计算 {len(modal_results.frequencies_hz)} 阶模态")
-        analysis.result_settings = run_settings
+        with st.spinner("正在生成网格并运行分析..."):
+            solve_analysis(
+                analysis, model, mesh_size=mesh_size, pressure_pa=pressure_pa,
+                load_case=load_case, num_modes=num_modes, modal=analysis_type == "模态分析",
+            )
+        st.success(f"{analysis_type}完成。")
     except Exception as exc:
         analysis.analysis_done = False
         st.error(f"❌ 分析失败: {exc}")

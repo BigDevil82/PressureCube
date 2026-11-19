@@ -9,9 +9,57 @@ from src.app.result_visualization import (
 )
 from src.structure.section_assignment import BEAM_SECTION_TYPES
 
-PARAMETRIC = "pages/01_参数化模型.py"
-ANALYSIS = "pages/02_有限元模型.py"
-GROUPING = "pages/03_截面分组设计.py"
+CHARTS = {
+    "deformation": (
+        "变形图",
+        {"magnitude": "总位移", "ux": "Ux", "uy": "Uy", "uz": "Uz"},
+    ),
+    "plate_stress": (
+        "板应力云图",
+        {"von_mises": "Von Mises", "sigma_x": "σx", "sigma_y": "σy", "tau_xy": "τxy"},
+    ),
+    "beam_force": ("梁内力云图", {k: k for k in ("N", "Vy", "Vz", "My", "Mz", "T")}),
+}
+
+
+def select_view(intent, analysis):
+    from jsonschema import validate
+
+    validate(
+        intent,
+        {
+            "type": "object",
+            "required": ["target"],
+            "properties": {
+                "target": {"enum": ["模型", "分析", "优化"]},
+                "plates": {"type": "boolean"},
+                "nodes": {"type": "boolean"},
+                "mode": {"type": "integer", "minimum": 1},
+                "scale": {"type": "number", "minimum": 0.1, "maximum": 100},
+                "chart": {"enum": list(CHARTS)},
+                "component": {"type": "string"},
+            },
+        },
+    )
+    chart = intent.get("chart", st.session_state.get("workspace_chart", "deformation"))
+    if {"chart", "component"} & intent.keys() and (
+        not analysis.analysis_done or analysis.analysis_stats is None
+    ):
+        raise ValueError("当前没有静力分析结果，请先运行静力分析。")
+    if "component" in intent and intent["component"] not in CHARTS[chart][1]:
+        raise ValueError("该图不支持所请求的分量。")
+    if "mode" in intent:
+        modal = analysis.modal_results if analysis.analysis_done else None
+        if modal is None or intent["mode"] > len(modal.frequencies_hz):
+            raise ValueError("当前没有该阶振型。")
+    for key in ("plates", "nodes", "mode", "scale", "chart", "component"):
+        if key in intent:
+            st.session_state[f"workspace_{key}"] = (
+                int(intent[key]) if key == "mode" else intent[key]
+            )
+            if key in ("plates", "nodes"):
+                st.session_state[f"ui_{key}"] = intent[key]
+    st.session_state["workspace_view"] = intent["target"]
 
 
 def model_summary(session):
@@ -126,11 +174,20 @@ def model_view(session, info):
         cols[0].metric("估算质量", f"{info['mass_kg']:,.1f} kg")
         cols[1].metric("节点 / 梁", f"{info['nodes']} / {info['beams']}")
         cols[2].metric("板单元", str(info["panels"]))
-        show_plates = st.toggle("蒙皮", value=True, key="workspace_plates")
-        figure = build_structure_figure(session.model, show_plates=show_plates)
+        a, b = st.columns(2)
+        show_plates = a.toggle(
+            "蒙皮",
+            value=st.session_state.get("workspace_plates", True),
+            key="ui_plates",
+        )
+        show_nodes = b.toggle(
+            "节点", value=st.session_state.get("workspace_nodes", False), key="ui_nodes"
+        )
+        figure = build_structure_figure(
+            session.model, show_plates=show_plates, show_nodes=show_nodes
+        )
         figure.update_layout(height=460)
         st.plotly_chart(figure, width="stretch", key="workspace_model")
-    st.page_link(PARAMETRIC, label="参数化模型与优化", icon=":material/tune:")
 
 
 def analysis_view(state, info):
@@ -139,13 +196,20 @@ def analysis_view(state, info):
     elif info["type"] == "模态":
         st.dataframe(info["modes"], hide_index=True, width="stretch")
         if info["modes"]:
-            order = st.selectbox("振型阶次", [row["阶次"] for row in info["modes"]])
+            orders = [row["阶次"] for row in info["modes"]]
+            order = st.selectbox(
+                "振型阶次",
+                orders,
+                index=min(st.session_state.get("workspace_mode", 1), len(orders)) - 1,
+            )
             st.plotly_chart(
                 build_modal_result_figure(
                     model=state.meshed_model,
                     modal_results=state.modal_results,
                     mode=order,
-                    deformation_scale=20.0,
+                    deformation_scale=float(
+                        st.session_state.get("workspace_scale", 20.0)
+                    ),
                 ),
                 width="stretch",
                 key="workspace_modes",
@@ -160,24 +224,74 @@ def analysis_view(state, info):
         a.metric("最大应力", f"{info['max_stress_mpa']:.2f} MPa")
         b.metric("最大位移", f"{info['max_disp_mm']:.2f} mm")
         st.caption(f"最大位移节点：{info['disp_node']}（分析网格）")
+        chart = st.selectbox(
+            "结果图",
+            list(CHARTS),
+            index=list(CHARTS).index(
+                st.session_state.get("workspace_chart", "deformation")
+            ),
+            format_func=lambda key: CHARTS[key][0],
+        )
+        components = CHARTS[chart][1]
+        selected = st.session_state.get("workspace_component")
+        component = st.selectbox(
+            "结果分量",
+            list(components),
+            index=list(components).index(selected) if selected in components else 0,
+            format_func=components.get,
+        )
+        scale = st.slider(
+            "变形放大系数",
+            0.1,
+            100.0,
+            float(st.session_state.get("workspace_scale", 10.0)),
+            0.1,
+        )
         st.plotly_chart(
             build_static_result_figure(
                 model=state.meshed_model,
                 results=state.analysis_results,
-                view="deformation",
-                component="magnitude",
-                deformation_scale=10.0,
+                view=chart,
+                component=component,
+                deformation_scale=scale,
             ),
             width="stretch",
             key="workspace_static",
         )
-    st.page_link(ANALYSIS, label="有限元分析与完整结果", icon=":material/analytics:")
 
 
-def optimization_view(rows):
+def optimization_view(session, rows):
     if rows:
         st.dataframe(rows, hide_index=True, width="stretch")
     else:
         st.info("当前模型尚无优化结果。")
-    st.page_link(PARAMETRIC, label="迭代优化与策略推荐", icon=":material/tune:")
-    st.page_link(GROUPING, label="截面分组设计与优化", icon=":material/account_tree:")
+    for key, label in (
+        ("last_optimization_result", "迭代优化方案"),
+        ("last_rl_optimization_result", "策略推荐方案"),
+    ):
+        result = st.session_state.get(key)
+        if result and result.get("model_signature") == session.model_bundle.get(
+            "signature"
+        ):
+            from src.app.design_jobs import optimized_parameters
+
+            with st.expander(label):
+                st.json(optimized_parameters(result))
+    grouping = session.grouping
+    if grouping.ruleset is not None:
+        from src.app.section_grouping_visualization import build_section_grouping_figure
+
+        with st.expander("离线分组与截面", expanded=not rows):
+            st.plotly_chart(
+                build_section_grouping_figure(session.model, grouping.ruleset),
+                width="stretch",
+            )
+            if grouping.optimization_result is not None:
+                from src.optimization.grouped_workflow import section_result_rows
+
+                st.dataframe(
+                    section_result_rows(grouping.optimization_result), hide_index=True
+                )
+    if log := st.session_state.get("workspace_job_log"):
+        with st.expander("最近一次计算日志"):
+            st.code(log)
