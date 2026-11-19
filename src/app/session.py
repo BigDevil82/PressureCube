@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import streamlit as st
@@ -25,6 +26,7 @@ class AnalysisState:
     analysis_stats: DesignCheckResult | None = None
     modal_results: ModalAnalysisResults | None = None
     case_name: str = ""
+    result_settings: dict | None = None
 
 
 @dataclass
@@ -68,16 +70,19 @@ class AppSession:
         return bundle.get("model") is not None and bundle.get("params") is not None
 
     def set_model_bundle(
-        self, params: BaseLayoutParameters, model: StructuralModel, section_library: SectionLibrary
+        self,
+        params: BaseLayoutParameters,
+        model: StructuralModel,
+        section_library: SectionLibrary,
     ):
         sections = tuple(
             sorted(
-                (group_id, group.section_index) for group_id, group in model.section_assignment.groups.items()
+                (group_id, group.section_index)
+                for group_id, group in model.section_assignment.groups.items()
             )
         )
-        signature = (
-            f"{repr(params)}|section_lib={getattr(section_library, 'file_path', '')}" f"|sections={sections}"
-        )
+        library_path = Path(section_library.file_path).resolve()
+        signature = f"{params!r}|section_lib={library_path}|sections={sections}"
         previous_signature = self.model_bundle.get("signature")
         self._state[self._MODEL_BUNDLE_KEY] = {
             "params": params,
@@ -91,6 +96,14 @@ class AppSession:
         if previous_signature != signature:
             self.reset_analysis()
             self.reset_grouping()
+            for key in ("last_optimization_result", "last_rl_optimization_result"):
+                result = self._state.get(key)
+                if (
+                    result
+                    and result.get("model_signature") != signature
+                    and key != self._state.get("pending_result_binding")
+                ):
+                    self._state.pop(key)
 
     def reset_analysis(self):
         self._state[self._ANALYSIS_STATE_KEY] = AnalysisState()

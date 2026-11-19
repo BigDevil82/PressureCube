@@ -72,8 +72,8 @@ with st.sidebar:
     st.header("⚙️ 几何参数控制")
     st.caption("当前使用工程版布局")
     length = st.slider("舱体长度 (Length)", 7.2, 12.0, float(defaults["L"]), 0.1, key="L")
-    width = st.number_input("舱体宽度 (Width)", value=3.7, step=0.1, key="W", disabled=False)
-    height = st.number_input("舱体高度 (Height)", value=3.3, step=0.1, key="H", disabled=False)
+    width = st.number_input("舱体宽度 (Width)", value=float(defaults["W"]), step=0.1, key="W")
+    height = st.number_input("舱体高度 (Height)", value=float(defaults["H"]), step=0.1, key="H")
     section_library = SectionLibrary("src/data/steel_sections.json")
 
     st.divider()
@@ -197,6 +197,9 @@ meshed_model = None
 #     display_label = "网格模型"
 
 session.set_model_bundle(params, model, section_library)
+result_key = st.session_state.pop("pending_result_binding", None)
+if result_key:
+    st.session_state[result_key]["model_signature"] = session.model_bundle["signature"]
 figure = build_structure_figure(
     display_model,
     show_plates=show_plates,
@@ -441,6 +444,7 @@ with ga_tab:
         apply_optimization_result(result)
         st.session_state["last_ga_optimization_log"] = log_buffer.render_text()
         st.session_state["last_optimization_result"] = {
+            "pressure_pa": pressure_pa,
             "initial_mass": result.initial_mass,
             "optimal_mass": result.optimal_mass,
             "mass_reduction_pct": result.mass_reduction_pct,
@@ -452,6 +456,7 @@ with ga_tab:
             "n_evaluations": result.n_evaluations,
             "time_seconds": result.time_seconds,
         }
+        st.session_state["pending_result_binding"] = "last_optimization_result"
         summary_box.success("优化完成，页面参数已更新为最优方案。")
         st.rerun()
 
@@ -553,6 +558,7 @@ with rl_tab:
         apply_rl_result(fea_result["sections"], fea_result["topology"])
         st.session_state["last_rl_optimization_log"] = log_buffer.render_text()
         st.session_state["last_rl_optimization_result"] = {
+            "pressure_pa": pressure_pa,
             "eval_mass": rl_result.mass,
             "eval_u_sigma": rl_result.u_sigma,
             "eval_u_delta": rl_result.u_delta,
@@ -567,6 +573,7 @@ with rl_tab:
             "steps": rl_result.steps,
             "selected_step": getattr(rl_result, "selected_step", rl_result.steps),
         }
+        st.session_state["pending_result_binding"] = "last_rl_optimization_result"
         rl_summary_box.success("推荐完成，页面参数已更新为校核后的推荐方案。")
         st.rerun()
 

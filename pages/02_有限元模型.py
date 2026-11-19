@@ -113,6 +113,13 @@ analysis.mesh_size = mesh_size
 analysis.pressure_pa = pressure_pa
 analysis.load_case = load_case
 analysis.num_modes = num_modes
+run_settings = {"mesh_size_m": mesh_size}
+if analysis_type == "静力分析":
+    run_settings.update(pressure_pa=pressure_pa, load_case=load_case)
+else:
+    run_settings.update(num_modes=num_modes)
+if analysis.result_settings != run_settings:
+    analysis.analysis_done = False
 
 col1, col2 = st.columns([3, 1])
 with col1:
@@ -206,6 +213,7 @@ if run_analysis:
             analysis.case_name = ""
             analysis.analysis_done = True
             st.success(f"✅ 模态分析完成！共计算 {len(modal_results.frequencies_hz)} 阶模态")
+        analysis.result_settings = run_settings
     except Exception as exc:
         analysis.analysis_done = False
         st.error(f"❌ 分析失败: {exc}")
