@@ -392,6 +392,7 @@ with chat_col:
     with st.container(height=PANEL_HEIGHT, border=True, key="conversation"):
         if not history and not question:
             st.markdown("**今天要设计什么样的舱体？**")
+            st.caption("比如说：")
             st.caption(
                 "建一个长 9.6 米、宽 3.7 米、高 3.3 米的舱体，前面第 2、4 跨开窗。"
             )
