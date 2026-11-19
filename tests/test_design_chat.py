@@ -7,12 +7,70 @@ from jsonschema import ValidationError
 from streamlit.testing.v1 import AppTest
 
 from src.app.design_chat import prepare_draft, section_catalog
+from src.app.parameter_editor import calculation_patch, model_patch
 from src.app.parametric_helpers import default_ui_state
 from src.structure.section_assignment import BEAM_SECTION_TYPES
 from src.structure.section_library import SectionLibrary, SectionType
 
 
 class DesignChatTest(unittest.TestCase):
+    @patch("src.app.design_chat.api_key", return_value="test")
+    @patch("src.app.design_chat.request_intent")
+    def test_confirm_applies_table_edits_and_keeps_invalid_draft(self, intent, _key):
+        app = AppTest.from_file("app.py", default_timeout=30).run()
+        intent.return_value = {"action": "draft", "patch": {}}
+        app.chat_input[0].set_value("用默认参数建模").run()
+        app.text_input(key="edit_model_1_0").set_value("99")
+        next(b for b in app.button if b.label == "生成模型").click().run()
+        self.assertFalse(app.exception)
+        self.assertIn("7.2 至 12.0", app.session_state["design_history"][-1]["content"])
+        self.assertEqual(app.session_state["app_model_bundle"], {})
+        self.assertEqual(app.text_input(key="edit_model_1_0").value, "99")
+
+        app.text_input(key="edit_model_1_0").set_value("9.7")
+        next(b for b in app.button if b.label == "生成模型").click().run()
+        self.assertEqual(app.session_state["app_model_bundle"]["params"].length, 9.7)
+        intent.return_value = {
+            "action": "job",
+            "kind": "static",
+            "options": {"pressure_kpa": 30},
+        }
+        app.chat_input[0].set_value("做静力分析").run()
+        app.text_input(key="edit_job_2_0").set_value("25")
+        next(b for b in app.button if b.label == "确认运行").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(
+            app.session_state["app_analysis_state"].result_settings["pressure_pa"],
+            25000,
+        )
+
+    def test_editable_tables_convert_cells_to_validated_parameters(self):
+        library = SectionLibrary()
+        draft = prepare_draft({}, default_ui_state(), library)
+        edits = {0: "9.7", 5: "不添加", 6: "2，4", 9: "1"}
+        patch = model_patch(draft, edits, section_catalog(library))
+        revised = prepare_draft(patch, draft, library)
+        self.assertEqual(
+            (
+                revised["L"],
+                revised["add_brace"],
+                revised["front_spans"],
+                revised["frame_idx"],
+            ),
+            (9.7, False, [1, 3], 1),
+        )
+        job = {
+            "kind": "static",
+            "settings": {"pressure_kpa": 30, "load_case": "strength"},
+        }
+        edits = {0: "25", 1: "使用组合"}
+        self.assertEqual(
+            calculation_patch(job, edits),
+            {"pressure_kpa": 25.0, "load_case": "service"},
+        )
+        with self.assertRaisesRegex(ValueError, "内压"):
+            calculation_patch(job, {0: "不确定"})
+
     def test_catalog_accepts_section_types_from_a_different_import(self):
         library = SectionLibrary()
         imported_again = Enum("SectionType", {t.name: t.value for t in SectionType})

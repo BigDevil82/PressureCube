@@ -76,7 +76,7 @@ FIELDS = {
 }
 
 
-def prepare_job(kind, options, session):
+def prepare_job(kind, options, session, *, prior_settings=None):
     if not isinstance(kind, str) or kind not in FIELDS:
         raise ValueError("未识别到支持的计算任务。")
     fields = FIELDS[kind]
@@ -102,6 +102,7 @@ def prepare_job(kind, options, session):
         "discovery_seed": 42,
         "group_counts": [1, 2, 2, 2],
     }
+    defaults.update(prior_settings or {})
     settings = {k: options.get(k, defaults[k]) for k in fields}
     for k, value in settings.items():
         if isinstance(value, float) and not math.isfinite(value):
@@ -125,23 +126,6 @@ def prepare_job(kind, options, session):
         "reuse_rules": reuse,
         "signature": session.model_bundle.get("signature"),
     }
-
-
-def job_rows(job):
-    rows = []
-    for key, value in job["settings"].items():
-        if job["reuse_rules"] and key in DISCOVERY:
-            continue
-        if key == "load_case":
-            value = LOAD_CASES[value]
-        elif key == "eval_mode":
-            value = "代理模型" if value == "surrogate" else "有限元"
-        elif key == "group_counts":
-            value = " / ".join(map(str, value))
-        rows.append({"参数": SETTING_LABELS[key], "值": str(value)})
-    if job["kind"] in ("discover", "grouped"):
-        rows.append({"参数": "网格 (m)", "值": str(jobs.GROUP_MESH)})
-    return rows
 
 
 def execute_job(job, session):

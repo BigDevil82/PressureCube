@@ -8,7 +8,6 @@ from src.app.chat_jobs import (
     FIELDS,
     RESULT_KEYS,
     execute_job,
-    job_rows,
     optimization_model,
     prepare_job,
 )
@@ -16,8 +15,6 @@ from src.app.chat_jobs import LABELS as JOB_LABELS
 from src.app.design_chat import (
     RANGES,
     ROOT,
-    SECTION_KEYS,
-    WINDOW_KEYS,
     api_key,
     build_draft_model,
     chat_parameters,
@@ -34,6 +31,13 @@ from src.app.design_workspace import (
     optimization_summary,
     optimization_view,
     select_view,
+)
+from src.app.parameter_editor import (
+    calculation_patch,
+    calculation_rows,
+    model_patch,
+    model_rows,
+    validation_message,
 )
 from src.app.parametric_helpers import default_ui_state, hydrate_defaults
 from src.app.session import AppSession
@@ -57,35 +61,41 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-LABELS = {
-    "L": "舱长 (m)",
-    "W": "舱宽 (m)",
-    "H": "舱高 (m)",
-    "beam_spacing": "主梁间距 (m)",
-    "support_beam_max_spacing": "支撑梁最大间距 (m)",
-    "add_brace": "支撑梁",
-    "front_spans": "前窗跨",
-    "back_spans": "后窗跨",
-    "right_spans": "右端窗跨",
-    "frame_idx": "框架梁",
-    "main_idx": "主梁",
-    "sec_idx": "次梁",
-    "brace_idx": "支撑梁截面",
-}
+
+def editor_key(kind):
+    return f"edit_{kind}_{st.session_state.get('parameter_revision', 0)}"
 
 
-def describe_fields(values, catalog):
-    fields = {}
-    for key, label in LABELS.items():
-        value = values[key]
-        if key in WINDOW_KEYS:
-            value = "、".join(str(i + 1) for i in value) or "无"
-        elif key in SECTION_KEYS:
-            value = catalog[key][value]
-        elif key == "add_brace":
-            value = "添加" if value else "不添加"
-        fields[label] = str(value)
-    return fields
+def read_edits(kind):
+    prefix = f"{editor_key(kind)}_"
+    return {
+        int(key.removeprefix(prefix)): st.session_state[key]
+        for key in st.session_state
+        if key.startswith(prefix)
+    }
+
+
+def parameter_table(rows, kind, height, help_text):
+    with st.container(height=height, border=True, gap="small"):
+        head_a, head_b = st.columns(2)
+        head_a.caption("参数")
+        head_b.caption("值", help=help_text)
+        for index, row in enumerate(rows):
+            label, field = st.columns(2, vertical_alignment="center")
+            label.write(row["参数"])
+            key = f"{editor_key(kind)}_{index}"
+            if options := row["选项"]:
+                field.selectbox(
+                    row["参数"],
+                    options,
+                    index=options.index(row["值"]),
+                    key=key,
+                    label_visibility="collapsed",
+                )
+            else:
+                field.text_input(
+                    row["参数"], value=row["值"], key=key, label_visibility="collapsed"
+                )
 
 
 def adopt_result(session, kind):
@@ -109,8 +119,18 @@ def adopt_result(session, kind):
     return "已采用通过校核的优化方案。当前模型的分析结果需要重新计算。"
 
 
-def run_pending(session):
-    job = st.session_state.pop("design_job")
+def run_pending(session, library):
+    pending = st.session_state["design_job"]
+    if pending["signature"] != session.model_bundle.get("signature"):
+        raise ValueError("当前模型已变化，请重新提出计算任务。")
+    options = {**pending["requested"], **calculation_patch(pending, read_edits("job"))}
+    job = prepare_job(
+        pending["kind"], options, session, prior_settings=pending["settings"]
+    )
+    if initial := pending.get("initial_model"):
+        patch = model_patch(initial, read_edits("initial"), section_catalog(library))
+        job["initial_model"] = prepare_draft(patch, initial, library)
+    st.session_state.pop("design_job")
     kind = job["kind"]
     log = StringIO()
     with st.status(f"正在运行{JOB_LABELS[kind]}…", expanded=False) as status:
@@ -118,7 +138,6 @@ def run_pending(session):
             if initial := job.get("initial_model"):
                 if session.has_model():
                     raise ValueError("当前模型已变化，请重新提出计算任务。")
-                library = SectionLibrary(str(ROOT / "src/data/steel_sections.json"))
                 model = build_draft_model(initial, library)
                 session.set_model_bundle(model.params, model, library)
                 job["signature"] = session.model_bundle["signature"]
@@ -141,6 +160,8 @@ def run_pending(session):
 
 def build_pending(session, library):
     draft = st.session_state["design_draft"]
+    patch = model_patch(draft, read_edits("model"), section_catalog(library))
+    draft = prepare_draft(patch, draft, library)
     with st.spinner("正在生成模型…"):
         model = build_draft_model(draft, library)
         session.set_model_bundle(model.params, model, library)
@@ -180,28 +201,52 @@ def process_message(question, history, context, base, library, session, key):
                 source = (
                     default_ui_state() if intent.get("base") == "defaults" else base
                 )
-                draft = prepare_draft(intent.get("patch", {}), source, library)
+                patch = intent.get("patch", {})
+                if (
+                    source is base
+                    and "design_draft" in st.session_state
+                    and isinstance(patch, dict)
+                ):
+                    patch = {
+                        **model_patch(
+                            base, read_edits("model"), section_catalog(library)
+                        ),
+                        **patch,
+                    }
+                draft = prepare_draft(patch, source, library)
                 st.session_state["design_draft"] = draft
                 st.session_state.pop("design_job", None)
+                st.session_state["parameter_revision"] = (
+                    st.session_state.get("parameter_revision", 0) + 1
+                )
                 answer = "请核对右侧模型参数，确认后生成模型。"
             case "job":
                 kind = intent.get("kind")
                 options = intent.get("options", {})
                 pending = st.session_state.get("design_job")
                 if pending and pending["kind"] == kind and isinstance(options, dict):
-                    options = {**pending["requested"], **options}
+                    options = {
+                        **pending["requested"],
+                        **calculation_patch(pending, read_edits("job")),
+                        **options,
+                    }
                 job = prepare_job(kind, options, session)
                 if not session.has_model():
                     source = pending.get("initial_model", base) if pending else base
-                    job["initial_model"] = prepare_draft({}, source, library)
+                    edits = read_edits("initial") if pending else read_edits("model")
+                    patch = model_patch(source, edits, section_catalog(library))
+                    job["initial_model"] = prepare_draft(patch, source, library)
                 st.session_state["design_job"] = {**job, "requested": options}
                 st.session_state.pop("design_draft", None)
+                st.session_state["parameter_revision"] = (
+                    st.session_state.get("parameter_revision", 0) + 1
+                )
                 answer = f"请在右侧确认{JOB_LABELS[kind]}参数。"
                 if "initial_model" in job:
                     answer = "请在右侧确认模型和计算参数。确认后将先建模，再运行计算。"
             case "confirm" if confirmed:
                 answer = (
-                    run_pending(session)
+                    run_pending(session, library)
                     if "design_job" in st.session_state
                     else build_pending(session, library)
                 )
@@ -223,8 +268,7 @@ def process_message(question, history, context, base, library, session, key):
             case _:
                 raise ValueError("未识别到有效请求，请换一种表述。")
     except ValidationError as exc:
-        field = LABELS.get(next(iter(exc.path), ""), "建模参数")
-        answer = f"{field}不符合允许的范围或格式，未改动模型。请调整后重试。"
+        answer = f"{validation_message(exc)} 未改动模型，请调整后重试。"
     except (ValueError, RuntimeError, KeyError, IndexError) as exc:
         answer = str(exc)
     history.append({"role": "assistant", "content": answer})
@@ -311,10 +355,12 @@ with chat_col:
             with st.chat_message("assistant"):
                 try:
                     answer = (
-                        run_pending(session)
+                        run_pending(session, library)
                         if action == "run_job"
                         else build_pending(session, library)
                     )
+                except ValidationError as exc:
+                    answer = validation_message(exc)
                 except (ValueError, RuntimeError, KeyError, IndexError) as exc:
                     answer = f"未能完成操作：{exc}"
                 history.append({"role": "assistant", "content": answer})
@@ -331,51 +377,53 @@ pending_job = st.session_state.get("design_job")
 
 with work_col:
     if pending_job:
-        with st.expander(f"待确认 · {JOB_LABELS[pending_job['kind']]}", expanded=True):
+        with (
+            st.expander(f"待确认 · {JOB_LABELS[pending_job['kind']]}", expanded=True),
+            st.form("calculation_parameters", border=False, enter_to_submit=False),
+        ):
             if initial := pending_job.get("initial_model"):
                 st.markdown("**先生成模型，再运行计算**")
-                st.dataframe(
-                    [
-                        {"参数": k, "值": v}
-                        for k, v in describe_fields(initial, catalog).items()
-                    ],
-                    hide_index=True,
-                    width="stretch",
-                    height=175,
+                parameter_table(
+                    model_rows(initial, catalog),
+                    "initial",
+                    175,
+                    "窗跨从 1 开始，多个跨号用逗号分隔。",
                 )
-            st.dataframe(
-                job_rows(pending_job), hide_index=True, width="stretch", height=245
+            parameter_table(
+                calculation_rows(pending_job), "job", 245, "修改“值”列后确认运行。"
             )
+            if pending_job["kind"] in ("discover", "grouped"):
+                st.caption("离线分组与分组校核网格固定为 0.5 m。")
             if pending_job["kind"] == "grouped":
                 st.caption(
-                    "沿用当前分组规则"
+                    "未修改设计内压或分组参数时，沿用当前分组规则。"
                     if pending_job["reuse_rules"]
                     else "先发现分组规则，再运行优化"
                 )
             a, b = st.columns(2)
-            a.button(
+            a.form_submit_button(
                 "确认运行",
                 type="primary",
                 width="stretch",
                 on_click=queue_action,
                 args=("run_job",),
             )
-            b.button(
+            b.form_submit_button(
                 "取消任务", width="stretch", on_click=queue_action, args=("cancel_job",)
             )
     if draft:
-        with st.expander("待确认 · 模型参数", expanded=True):
-            st.dataframe(
-                [
-                    {"参数": k, "值": v}
-                    for k, v in describe_fields(draft, catalog).items()
-                ],
-                hide_index=True,
-                width="stretch",
-                height=245,
+        with (
+            st.expander("待确认 · 模型参数", expanded=True),
+            st.form("model_parameters", border=False, enter_to_submit=False),
+        ):
+            parameter_table(
+                model_rows(draft, catalog),
+                "model",
+                245,
+                "窗跨从 1 开始，多个跨号用逗号分隔。",
             )
             confirm, cancel = st.columns(2)
-            confirm.button(
+            confirm.form_submit_button(
                 "生成模型",
                 type="primary",
                 icon=":material/check:",
@@ -383,7 +431,7 @@ with work_col:
                 on_click=queue_action,
                 args=("build_model",),
             )
-            cancel.button(
+            cancel.form_submit_button(
                 "取消草案",
                 width="stretch",
                 on_click=queue_action,
