@@ -12,6 +12,28 @@ from src.structure.section_library import SectionLibrary
 class DesignChatTest(unittest.TestCase):
     @patch("src.app.design_chat.api_key", return_value="test")
     @patch("src.app.design_chat.request_intent")
+    def test_default_model_request_accepts_empty_patch_and_resets_from_current_model(
+        self, intent, _key
+    ):
+        app = AppTest.from_file("app.py", default_timeout=30).run()
+        intent.return_value = {"action": "draft", "patch": {}}
+        app.chat_input[0].set_value("用默认参数建一个模型").run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.session_state["design_draft"]["L"], 8.9)
+
+        intent.return_value = {"action": "draft", "patch": {"L": 10.0}}
+        app.chat_input[0].set_value("长度改为10米").run()
+        next(b for b in app.button if b.label == "生成模型").click().run()
+        self.assertEqual(app.session_state["app_model_bundle"]["params"].length, 10.0)
+
+        intent.return_value = {"action": "draft", "base": "defaults", "patch": {}}
+        app.chat_input[0].set_value("用默认参数建一个模型").run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.session_state["design_draft"]["L"], 8.9)
+        self.assertEqual(app.session_state["app_model_bundle"]["params"].length, 10.0)
+
+    @patch("src.app.design_chat.api_key", return_value="test")
+    @patch("src.app.design_chat.request_intent")
     def test_analysis_first_confirms_model_then_calculates(self, intent, _key):
         intent.return_value = {
             "action": "job",

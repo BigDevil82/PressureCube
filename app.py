@@ -35,7 +35,7 @@ from src.app.design_workspace import (
     optimization_view,
     select_view,
 )
-from src.app.parametric_helpers import hydrate_defaults
+from src.app.parametric_helpers import default_ui_state, hydrate_defaults
 from src.app.session import AppSession
 from src.structure.section_library import SectionLibrary
 
@@ -177,7 +177,10 @@ def process_message(question, history, context, base, library, session, key):
             intent = request_intent(history, context, key)
         match intent.get("action"):
             case "draft":
-                draft = prepare_draft(intent.get("patch"), base, library)
+                source = (
+                    default_ui_state() if intent.get("base") == "defaults" else base
+                )
+                draft = prepare_draft(intent.get("patch", {}), source, library)
                 st.session_state["design_draft"] = draft
                 st.session_state.pop("design_job", None)
                 answer = "请核对右侧模型参数，确认后生成模型。"
@@ -190,9 +193,7 @@ def process_message(question, history, context, base, library, session, key):
                 job = prepare_job(kind, options, session)
                 if not session.has_model():
                     source = pending.get("initial_model", base) if pending else base
-                    job["initial_model"] = prepare_draft(
-                        {"L": source["L"]}, source, library
-                    )
+                    job["initial_model"] = prepare_draft({}, source, library)
                 st.session_state["design_job"] = {**job, "requested": options}
                 st.session_state.pop("design_draft", None)
                 answer = f"请在右侧确认{JOB_LABELS[kind]}参数。"
@@ -288,6 +289,7 @@ with chat_col:
             context = {
                 "active_parameters": chat_parameters(defaults) if model_info else None,
                 "draft_or_defaults": chat_parameters(base),
+                "system_defaults": chat_parameters(default_ui_state()),
                 "allowed_numeric_ranges": RANGES,
                 "section_catalog": catalog,
                 "model": model_info,

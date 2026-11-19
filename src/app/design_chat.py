@@ -66,7 +66,6 @@ def prepare_draft(patch, base, library):
         patch,
         {
             "type": "object",
-            "minProperties": 1,
             "additionalProperties": False,
             "properties": DRAFT_FIELDS,
         },
@@ -134,7 +133,10 @@ def build_draft_model(draft, library: SectionLibrary):
 def request_intent(history, context, key):
     prompt = """你是增压舱设计工作台助手。仅返回一个 JSON 对象。
 明确要求建模或改模型时：{"action":"draft","patch":{"L":9.5}}。
-patch 只能包含用户明确要求修改的字段；未提及的沿用草案、当前模型或系统默认。
+patch 只能包含用户明确要求修改的字段；没有修改参数时允许空对象 {}。
+用户明确说“用默认参数建一个模型”或“恢复默认参数”时返回 {"action":"draft","base":"defaults","patch":{}}，
+即从 system_defaults 开始；如果还指定了尺寸等改动，只把这些字段写入 patch。
+其余情况省略 base，未提及的参数沿用草案、当前模型或系统默认。
 建模字段：L/W/H 是长宽高，beam_spacing 是主梁间距，support_beam_max_spacing 是支撑梁最大间距，
 以上单位均为米；add_brace 开关支撑梁；front_spans/back_spans/right_spans 为前、后、右端窗跨。
 窗口跨号直接用用户看到的从1起的跨号，不要减1。例：“前面第2、4跨开窗”→ {"front_spans":[2,4]}。
