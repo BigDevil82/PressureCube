@@ -91,7 +91,11 @@ def parse_value(key, raw, schema, catalog):
             return [int(x) for x in re.split(r"[,，、/\s]+", value)]
         return int(value) if schema.get("type") == "integer" else float(value)
     except ValueError:
-        raise ValueError("请输入数字；多项数字可用逗号分隔。") from None
+        if key in WINDOW_KEYS:
+            raise ValueError("请输入跨号，多个跨号用顿号分隔，例如 2、4。") from None
+        if key == "group_counts":
+            raise ValueError("请按顺序填写四个组数，例如 1 / 2 / 2 / 2。") from None
+        raise ValueError("请输入数字。") from None
 
 
 def edited_patch(fields, labels, values, edits, catalog):

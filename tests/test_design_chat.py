@@ -7,7 +7,7 @@ from jsonschema import ValidationError
 from streamlit.testing.v1 import AppTest
 
 from src.app.design_chat import prepare_draft, section_catalog
-from src.app.parameter_editor import calculation_patch, model_patch
+from src.app.parameter_editor import calculation_patch, model_patch, model_rows
 from src.app.parametric_helpers import default_ui_state
 from src.structure.section_assignment import BEAM_SECTION_TYPES
 from src.structure.section_library import SectionLibrary, SectionType
@@ -50,6 +50,7 @@ class DesignChatTest(unittest.TestCase):
         edits = {0: "9.7", 5: "不添加", 6: "2，4", 9: "1"}
         patch = model_patch(draft, edits, section_catalog(library))
         revised = prepare_draft(patch, draft, library)
+        self.assertEqual(model_rows(revised, section_catalog(library))[6]["值"], "2、4")
         self.assertEqual(
             (
                 revised["L"],

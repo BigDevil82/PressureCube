@@ -56,6 +56,9 @@ st.markdown(
 }
 [data-testid="stChatInputTextArea"] { min-height: 84px !important; }
 [data-testid="stBottomBlockContainer"] { padding-top: 0.45rem; padding-bottom: 0.8rem; }
+.st-key-chat_header h3, .st-key-parameter_header h3 { padding-block: 0; }
+.st-key-parameter_fields [data-testid="stHorizontalBlock"] { flex-wrap: nowrap; }
+.st-key-parameter_fields [data-testid="stColumn"] { min-width: 0 !important; }
 </style>
 """,
     unsafe_allow_html=True,
@@ -75,8 +78,13 @@ def read_edits(kind):
     }
 
 
-def parameter_table(rows, kind, height, help_text):
-    with st.container(height=height, border=True, gap="small"):
+PANEL_HEIGHT = 480
+HEADER_HEIGHT = 44
+WINDOW_HELP = "窗跨从 1 开始，多个跨号用顿号分隔，例如 2、4。"
+
+
+def parameter_table(rows, kind, help_text):
+    with st.container(gap="small"):
         head_a, head_b = st.columns(2)
         head_a.caption("参数")
         head_b.caption("值", help=help_text)
@@ -95,6 +103,64 @@ def parameter_table(rows, kind, height, help_text):
             else:
                 field.text_input(
                     row["参数"], value=row["值"], key=key, label_visibility="collapsed"
+                )
+
+
+def pending_parameters(draft, job, catalog):
+    title = "参数确认"
+    if job:
+        title = f"待确认 · {JOB_LABELS[job['kind']]}"
+    elif draft:
+        title = "待确认 · 模型参数"
+    with st.container(
+        key="parameter_header",
+        height=HEADER_HEIGHT,
+        border=False,
+        horizontal=True,
+        vertical_alignment="center",
+    ):
+        st.subheader(title, width="content")
+    with st.container(key="parameter_panel", height=PANEL_HEIGHT, border=True):
+        if not (draft or job):
+            st.caption("当前没有待确认的参数。")
+            return
+        with st.form("pending_parameters", border=False, enter_to_submit=False):
+            with st.container(
+                key="parameter_fields", height=PANEL_HEIGHT - 88, border=False
+            ):
+                if job:
+                    if initial := job.get("initial_model"):
+                        st.markdown("**模型参数**")
+                        parameter_table(
+                            model_rows(initial, catalog), "initial", WINDOW_HELP
+                        )
+                        st.markdown("**计算参数**")
+                    parameter_table(calculation_rows(job), "job", "计算参数")
+                    if job["kind"] in ("discover", "grouped"):
+                        st.caption("离线分组与分组校核网格固定为 0.5 m。")
+                    if job["kind"] == "grouped":
+                        st.caption(
+                            "未修改设计内压或分组参数时，沿用当前分组规则。"
+                            if job["reuse_rules"]
+                            else "先发现分组规则，再运行优化。"
+                        )
+                else:
+                    parameter_table(model_rows(draft, catalog), "model", WINDOW_HELP)
+            with st.container(
+                key="parameter_actions",
+                horizontal=True,
+                horizontal_alignment="distribute",
+            ):
+                st.form_submit_button(
+                    "确认运行" if job else "生成模型",
+                    type="primary",
+                    on_click=queue_action,
+                    args=("run_job" if job else "build_model",),
+                )
+                st.form_submit_button(
+                    "取消任务" if job else "取消草案",
+                    on_click=queue_action,
+                    args=("cancel_job" if job else "cancel_draft",),
                 )
 
 
@@ -301,7 +367,12 @@ if action in ("reset", "cancel_draft"):
 chat_col, work_col = st.columns([5, 7], gap="large")
 with chat_col:
     with st.container(
-        horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"
+        key="chat_header",
+        height=HEADER_HEIGHT,
+        border=False,
+        horizontal=True,
+        horizontal_alignment="distribute",
+        vertical_alignment="center",
     ):
         st.subheader("设计对话", width="content")
         st.button(
@@ -318,7 +389,7 @@ with chat_col:
             ),
         )
 
-    with st.container(height=480, border=True, key="conversation"):
+    with st.container(height=PANEL_HEIGHT, border=True, key="conversation"):
         if not history and not question:
             st.markdown("**今天要设计什么样的舱体？**")
             st.caption(
@@ -376,68 +447,9 @@ draft = st.session_state.get("design_draft")
 pending_job = st.session_state.get("design_job")
 
 with work_col:
-    if pending_job:
-        with (
-            st.expander(f"待确认 · {JOB_LABELS[pending_job['kind']]}", expanded=True),
-            st.form("calculation_parameters", border=False, enter_to_submit=False),
-        ):
-            if initial := pending_job.get("initial_model"):
-                st.markdown("**先生成模型，再运行计算**")
-                parameter_table(
-                    model_rows(initial, catalog),
-                    "initial",
-                    175,
-                    "窗跨从 1 开始，多个跨号用逗号分隔。",
-                )
-            parameter_table(
-                calculation_rows(pending_job), "job", 245, "修改“值”列后确认运行。"
-            )
-            if pending_job["kind"] in ("discover", "grouped"):
-                st.caption("离线分组与分组校核网格固定为 0.5 m。")
-            if pending_job["kind"] == "grouped":
-                st.caption(
-                    "未修改设计内压或分组参数时，沿用当前分组规则。"
-                    if pending_job["reuse_rules"]
-                    else "先发现分组规则，再运行优化"
-                )
-            a, b = st.columns(2)
-            a.form_submit_button(
-                "确认运行",
-                type="primary",
-                width="stretch",
-                on_click=queue_action,
-                args=("run_job",),
-            )
-            b.form_submit_button(
-                "取消任务", width="stretch", on_click=queue_action, args=("cancel_job",)
-            )
-    if draft:
-        with (
-            st.expander("待确认 · 模型参数", expanded=True),
-            st.form("model_parameters", border=False, enter_to_submit=False),
-        ):
-            parameter_table(
-                model_rows(draft, catalog),
-                "model",
-                245,
-                "窗跨从 1 开始，多个跨号用逗号分隔。",
-            )
-            confirm, cancel = st.columns(2)
-            confirm.form_submit_button(
-                "生成模型",
-                type="primary",
-                icon=":material/check:",
-                width="stretch",
-                on_click=queue_action,
-                args=("build_model",),
-            )
-            cancel.form_submit_button(
-                "取消草案",
-                width="stretch",
-                on_click=queue_action,
-                args=("cancel_draft",),
-            )
+    pending_parameters(draft, pending_job, catalog)
 
+with st.container(key="results_workspace"):
     view = st.radio(
         "工作区",
         ["模型", "分析", "优化"],
