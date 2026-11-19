@@ -10,6 +10,25 @@ from src.structure.section_library import SectionLibrary
 
 
 class DesignChatTest(unittest.TestCase):
+    @patch("src.app.design_chat.api_key", return_value="test")
+    @patch("src.app.design_chat.request_intent")
+    def test_analysis_first_confirms_model_then_calculates(self, intent, _key):
+        intent.return_value = {
+            "action": "job",
+            "kind": "static",
+            "options": {"load_case": "service", "pressure_kpa": 30, "mesh_size": 0.5},
+        }
+        app = AppTest.from_file("app.py", default_timeout=30).run()
+        app.chat_input[0].set_value("用使用组合做静力分析").run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.session_state["app_model_bundle"], {})
+        self.assertEqual(app.session_state["design_job"]["initial_model"]["L"], 8.9)
+        app.chat_input[0].set_value("确认运行").run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.session_state["app_model_bundle"]["params"].length, 8.9)
+        self.assertTrue(app.session_state["app_analysis_state"].analysis_done)
+        self.assertTrue(any(metric.label == "最大位移" for metric in app.metric))
+
     def test_draft_rejects_unknown_fields_bad_span_and_invalid_geometry(self):
         base = default_ui_state()
         library = SectionLibrary()

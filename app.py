@@ -46,7 +46,11 @@ st.markdown(
 .block-container { padding-top: 2rem; padding-bottom: 2rem; }
 [data-testid="stMetricValue"] { font-size: 1.35rem; }
 [data-testid="stChatMessage"] { overflow-wrap: anywhere; }
-[data-testid="stChatInput"] textarea { min-height: 84px !important; }
+[data-testid="stChatInput"] > div:has([data-testid="stChatInputTextArea"]) {
+    max-height: none !important;
+    align-items: stretch;
+}
+[data-testid="stChatInputTextArea"] { min-height: 84px !important; }
 [data-testid="stBottomBlockContainer"] { padding-top: 0.45rem; padding-bottom: 0.8rem; }
 </style>
 """,
@@ -111,6 +115,13 @@ def run_pending(session):
     log = StringIO()
     with st.status(f"正在运行{JOB_LABELS[kind]}…", expanded=False) as status:
         try:
+            if initial := job.get("initial_model"):
+                if session.has_model():
+                    raise ValueError("当前模型已变化，请重新提出计算任务。")
+                library = SectionLibrary(str(ROOT / "src/data/steel_sections.json"))
+                model = build_draft_model(initial, library)
+                session.set_model_bundle(model.params, model, library)
+                job["signature"] = session.model_bundle["signature"]
             with redirect_stdout(log):
                 result = execute_job(job, session)
             if kind in RESULT_KEYS:
@@ -174,9 +185,16 @@ def process_message(question, history, context, base, library, session, key):
                 if pending and pending["kind"] == kind and isinstance(options, dict):
                     options = {**pending["requested"], **options}
                 job = prepare_job(kind, options, session)
+                if not session.has_model():
+                    source = pending.get("initial_model", base) if pending else base
+                    job["initial_model"] = prepare_draft(
+                        {"L": source["L"]}, source, library
+                    )
                 st.session_state["design_job"] = {**job, "requested": options}
                 st.session_state.pop("design_draft", None)
                 answer = f"{JOB_LABELS[kind]}待执行。回复「确认运行」即可开始。"
+                if "initial_model" in job:
+                    answer = "当前会话没有模型。回复「确认运行」后，将先按工作区所列参数建模，再运行计算。"
             case "confirm" if confirmed:
                 answer = (
                     run_pending(session)
@@ -272,6 +290,17 @@ with chat_col:
 with work_col:
     if pending_job:
         with st.expander(f"待确认 · {JOB_LABELS[pending_job['kind']]}", expanded=True):
+            if initial := pending_job.get("initial_model"):
+                st.markdown("**先生成模型，再运行计算**")
+                st.dataframe(
+                    [
+                        {"参数": k, "值": v}
+                        for k, v in describe_fields(initial, catalog).items()
+                    ],
+                    hide_index=True,
+                    width="stretch",
+                    height=175,
+                )
             st.dataframe(
                 job_rows(pending_job), hide_index=True, width="stretch", height=245
             )

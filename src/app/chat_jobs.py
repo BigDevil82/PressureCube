@@ -79,8 +79,6 @@ FIELDS = {
 def prepare_job(kind, options, session):
     if not isinstance(kind, str) or kind not in FIELDS:
         raise ValueError("未识别到支持的计算任务。")
-    if not session.has_model():
-        raise ValueError("请先生成模型，再运行分析或优化。")
     fields = FIELDS[kind]
     validate(
         options, {"type": "object", "additionalProperties": False, "properties": fields}
@@ -125,7 +123,7 @@ def prepare_job(kind, options, session):
         "kind": kind,
         "settings": settings,
         "reuse_rules": reuse,
-        "signature": session.model_bundle["signature"],
+        "signature": session.model_bundle.get("signature"),
     }
 
 
