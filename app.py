@@ -154,8 +154,11 @@ def queue_message():
         st.session_state["queued_design_message"] = question
 
 
+def queue_action(action):
+    st.session_state["queued_design_action"] = action
+
+
 def process_message(question, history, context, base, library, session, key):
-    history.append({"role": "user", "content": question})
     try:
         command = question.strip().rstrip("。！!.")
         confirms = (
@@ -177,7 +180,7 @@ def process_message(question, history, context, base, library, session, key):
                 draft = prepare_draft(intent.get("patch"), base, library)
                 st.session_state["design_draft"] = draft
                 st.session_state.pop("design_job", None)
-                answer = "参数草案已更新。回复「确认生成」即可建模。"
+                answer = "请核对右侧模型参数，确认后生成模型。"
             case "job":
                 kind = intent.get("kind")
                 options = intent.get("options", {})
@@ -192,9 +195,9 @@ def process_message(question, history, context, base, library, session, key):
                     )
                 st.session_state["design_job"] = {**job, "requested": options}
                 st.session_state.pop("design_draft", None)
-                answer = f"{JOB_LABELS[kind]}待执行。回复「确认运行」即可开始。"
+                answer = f"请在右侧确认{JOB_LABELS[kind]}参数。"
                 if "initial_model" in job:
-                    answer = "当前会话没有模型。回复「确认运行」后，将先按工作区所列参数建模，再运行计算。"
+                    answer = "请在右侧确认模型和计算参数。确认后将先建模，再运行计算。"
             case "confirm" if confirmed:
                 answer = (
                     run_pending(session)
@@ -241,40 +244,34 @@ optimization_info = optimization_summary(session)
 key = api_key()
 
 st.title("增压舱设计工作台")
-if question := st.session_state.pop("queued_design_message", None):
-    context = {
-        "active_parameters": chat_parameters(defaults) if model_info else None,
-        "draft_or_defaults": chat_parameters(base),
-        "allowed_numeric_ranges": RANGES,
-        "section_catalog": catalog,
-        "model": model_info,
-        "analysis": analysis_info,
-        "optimization": optimization_info,
-        "job_fields": FIELDS,
-        "pending_job": st.session_state.get("design_job", {}).get("kind"),
-    }
-    with st.spinner("正在处理请求…"):
-        process_message(question, history, context, base, library, session, key)
-    draft = st.session_state.get("design_draft")
-    model_info = model_summary(session)
-    analysis_info = analysis_summary(session.analysis)
-    optimization_info = optimization_summary(session)
+question = st.session_state.pop("queued_design_message", None)
+action = st.session_state.pop("queued_design_action", None)
+if action == "reset":
+    history.clear()
+if action in ("reset", "cancel_job"):
+    st.session_state.pop("design_job", None)
+if action in ("reset", "cancel_draft"):
+    st.session_state.pop("design_draft", None)
 
-pending_job = st.session_state.get("design_job")
 chat_col, work_col = st.columns([5, 7], gap="large")
 with chat_col:
     heading, actions = st.columns([4, 1], vertical_alignment="center")
     heading.subheader("设计对话")
-    if actions.button(
-        ":material/add:", help="新对话", disabled=not (history or draft or pending_job)
-    ):
-        st.session_state.pop("design_draft", None)
-        st.session_state.pop("design_job", None)
-        history.clear()
-        st.rerun()
+    actions.button(
+        ":material/add:",
+        help="新对话",
+        on_click=queue_action,
+        args=("reset",),
+        disabled=not (
+            history
+            or question
+            or st.session_state.get("design_draft")
+            or st.session_state.get("design_job")
+        ),
+    )
 
-    with st.container(height=480, border=True):
-        if not history:
+    with st.container(height=480, border=True, key="conversation"):
+        if not history and not question:
             st.markdown("**今天要设计什么样的舱体？**")
             st.caption(
                 "建一个长 9.6 米、宽 3.7 米、高 3.3 米的舱体，前面第 2、4 跨开窗。"
@@ -284,8 +281,48 @@ with chat_col:
         for message in history:
             with st.chat_message(message["role"]):
                 st.markdown(message["content"])
+        if question:
+            history.append({"role": "user", "content": question})
+            with st.chat_message("user"):
+                st.markdown(question)
+            context = {
+                "active_parameters": chat_parameters(defaults) if model_info else None,
+                "draft_or_defaults": chat_parameters(base),
+                "allowed_numeric_ranges": RANGES,
+                "section_catalog": catalog,
+                "model": model_info,
+                "analysis": analysis_info,
+                "optimization": optimization_info,
+                "job_fields": FIELDS,
+                "pending_job": st.session_state.get("design_job", {}).get("kind"),
+            }
+            with st.chat_message("assistant"):
+                with st.spinner("正在处理请求…"):
+                    process_message(
+                        question, history, context, base, library, session, key
+                    )
+                st.markdown(history[-1]["content"])
+        elif action in ("run_job", "build_model"):
+            with st.chat_message("assistant"):
+                try:
+                    answer = (
+                        run_pending(session)
+                        if action == "run_job"
+                        else build_pending(session, library)
+                    )
+                except (ValueError, RuntimeError, KeyError, IndexError) as exc:
+                    answer = f"未能完成操作：{exc}"
+                history.append({"role": "assistant", "content": answer})
+                st.markdown(answer)
     if not key:
         st.warning("未配置 DeepSeek 密钥；参数化建模、分析和优化仍可使用。")
+
+if question or action in ("run_job", "build_model"):
+    model_info = model_summary(session)
+    analysis_info = analysis_summary(session.analysis)
+    optimization_info = optimization_summary(session)
+draft = st.session_state.get("design_draft")
+pending_job = st.session_state.get("design_job")
 
 with work_col:
     if pending_job:
@@ -311,12 +348,16 @@ with work_col:
                     else "先发现分组规则，再运行优化"
                 )
             a, b = st.columns(2)
-            if a.button("确认运行", type="primary", width="stretch"):
-                history.append({"role": "assistant", "content": run_pending(session)})
-                st.rerun()
-            if b.button("取消任务", width="stretch"):
-                st.session_state.pop("design_job")
-                st.rerun()
+            a.button(
+                "确认运行",
+                type="primary",
+                width="stretch",
+                on_click=queue_action,
+                args=("run_job",),
+            )
+            b.button(
+                "取消任务", width="stretch", on_click=queue_action, args=("cancel_job",)
+            )
     if draft:
         with st.expander("待确认 · 模型参数", expanded=True):
             st.dataframe(
@@ -329,19 +370,20 @@ with work_col:
                 height=245,
             )
             confirm, cancel = st.columns(2)
-            if confirm.button(
-                "生成模型", type="primary", icon=":material/check:", width="stretch"
-            ):
-                try:
-                    answer = build_pending(session, library)
-                except (ValueError, RuntimeError, KeyError, IndexError) as exc:
-                    st.error(f"建模失败，当前模型未替换：{exc}")
-                else:
-                    history.append({"role": "assistant", "content": answer})
-                    st.rerun()
-            if cancel.button("取消草案", width="stretch"):
-                st.session_state.pop("design_draft")
-                st.rerun()
+            confirm.button(
+                "生成模型",
+                type="primary",
+                icon=":material/check:",
+                width="stretch",
+                on_click=queue_action,
+                args=("build_model",),
+            )
+            cancel.button(
+                "取消草案",
+                width="stretch",
+                on_click=queue_action,
+                args=("cancel_draft",),
+            )
 
     view = st.radio(
         "工作区",

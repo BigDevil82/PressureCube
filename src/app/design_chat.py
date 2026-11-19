@@ -144,6 +144,7 @@ frame_idx/main_idx/sec_idx/brace_idx 是截面目录中从0开始的索引。目
 运行计算：{"action":"job","kind":"static","options":{"pressure_kpa":30,"mesh_size":0.5,"load_case":"service"}}。
 可用 kind 和参数范围见 job_fields。static 的工况 dead/live/pressure/strength/service 分别是恒载/活载/内压/强度组合/使用或位移组合。
 如果当前没有模型，用户明确要求运行计算时仍返回 job；程序会先让用户确认默认建模参数。
+提到待确认的模型或计算时，让用户检查右侧参数并点击按钮，不要要求用户在对话里回复确认。
 modal 是模态分析。ga 是迭代优化；recommend 是策略推荐；discover 是单独离线分组；grouped 是完整截面分组优化。
 eval_mode 为 surrogate（代理）或 fea（有限元）；group_counts 顺序是框架、主梁、次梁、支撑。
 inner pressure 用 pressure_kpa（kPa），网格 mesh_size 用米。只传用户显式给出的选项；默认值由程序填补。

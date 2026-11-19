@@ -2,6 +2,7 @@
 
 import streamlit as st
 
+from src.app.design_jobs import KINDS, optimized_parameters
 from src.app.model_visualization import build_structure_figure
 from src.app.result_visualization import (
     build_modal_result_figure,
@@ -260,6 +261,28 @@ def analysis_view(state, info):
         )
 
 
+def topology_badges(topology):
+    labels = {
+        "main_beam_spacing": ("主梁间距", " m"),
+        "support_beam_max_spacing": ("支撑梁最大间距", " m"),
+        "add_support_beam": ("支撑梁", ""),
+        "num_secondary_width": ("宽向次梁分段", ""),
+        "num_secondary_height": ("高向次梁分段", ""),
+    }
+    with st.container(horizontal=True, gap="small"):
+        for key, (label, unit) in labels.items():
+            if key not in topology:
+                continue
+            value = topology[key]
+            if key == "add_support_beam":
+                st.badge(
+                    f"{label}：{'开启' if value else '关闭'}",
+                    color="green" if value else "gray",
+                )
+            else:
+                st.badge(f"{label}：{value:g}{unit}", color="blue")
+
+
 def optimization_view(session, rows):
     if rows:
         st.dataframe(rows, hide_index=True, width="stretch")
@@ -273,10 +296,17 @@ def optimization_view(session, rows):
         if result and result.get("model_signature") == session.model_bundle.get(
             "signature"
         ):
-            from src.app.design_jobs import optimized_parameters
-
-            with st.expander(label):
-                st.json(optimized_parameters(result))
+            with st.expander(label, expanded=True):
+                topology_badges(result["topology"])
+                values = optimized_parameters(result)
+                keys = ("frame_idx", "main_idx", "sec_idx", "brace_idx")
+                names = ("框架梁", "主梁", "次梁", "支撑梁")
+                with st.container(horizontal=True, gap="small"):
+                    for name, kind, field in zip(names, KINDS, keys):
+                        section = session.section_library.get_section(
+                            BEAM_SECTION_TYPES[kind], values[field]
+                        )
+                        st.badge(f"{name}：{section.name}", color="gray")
     grouping = session.grouping
     if grouping.ruleset is not None:
         from src.app.section_grouping_visualization import build_section_grouping_figure
@@ -289,6 +319,7 @@ def optimization_view(session, rows):
             if grouping.optimization_result is not None:
                 from src.optimization.grouped_workflow import section_result_rows
 
+                topology_badges(grouping.optimization_result.topology)
                 st.dataframe(
                     section_result_rows(grouping.optimization_result), hide_index=True
                 )

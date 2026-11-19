@@ -23,7 +23,8 @@ class DesignChatTest(unittest.TestCase):
         self.assertFalse(app.exception)
         self.assertEqual(app.session_state["app_model_bundle"], {})
         self.assertEqual(app.session_state["design_job"]["initial_model"]["L"], 8.9)
-        app.chat_input[0].set_value("确认运行").run()
+        self.assertIn("右侧确认", app.session_state["design_history"][-1]["content"])
+        next(b for b in app.button if b.label == "确认运行").click().run()
         self.assertFalse(app.exception)
         self.assertEqual(app.session_state["app_model_bundle"]["params"].length, 8.9)
         self.assertTrue(app.session_state["app_analysis_state"].analysis_done)
@@ -120,12 +121,16 @@ class DesignChatTest(unittest.TestCase):
                 {"action": "job", "kind": "ga", "options": {"generations": 2}},
             )
             run.assert_not_called()
-            say("确认运行")
+            next(b for b in app.button if b.label == "确认运行").click().run()
+            self.assertFalse(app.exception)
             self.assertEqual(run.call_args.kwargs["generations"], 2)
         self.assertEqual(app.radio(key="workspace_view").value, "优化")
         self.assertEqual(
             app.session_state["last_optimization_result"]["optimal_mass"], 900
         )
+        self.assertFalse(app.get("json"))
+        self.assertTrue(any("主梁间距：0.95 m" in item.value for item in app.markdown))
+        self.assertTrue(any("框架梁：BOX" in item.value for item in app.markdown))
 
     @patch("src.app.design_chat.api_key", return_value="test")
     @patch("src.app.design_chat.request_intent")
