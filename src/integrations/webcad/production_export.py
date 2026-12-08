@@ -230,10 +230,10 @@ def _boolean_intersections(pairs, nodes, registry):
 
 
 def _audit_web_samples(plan, solids, occ):
-    """Every planned web patch must lie on both actual member bodies."""
+    """Every web or folded-face patch must lie on both actual bodies."""
     checks, maximum = 0, 0.0
     for joint in plan.get("connections", []):
-        if joint.get("mode", "web") != "web":
+        if joint.get("mode", "web") not in ("web", "corner"):
             continue
         points = joint["sample_points_mm"]
         if len(points) != 5:
@@ -254,6 +254,21 @@ def _audit_web_samples(plan, solids, occ):
     return dict(checked_body_samples=checks, max_distance_mm=maximum)
 
 
+def _audit_frame_contacts(plan, solids, occ):
+    """Graph connectivity alone does not prove a member reaches its frame."""
+    checks = []
+    for change in plan.get("frame_contact_adjustments", []):
+        distance, *_ = occ.getDistance(
+            *solids[change["part_id"]], *solids[change["frame_id"]]
+        )
+        if not np.isfinite(distance) or not 0 <= distance <= 0.002:
+            raise WebCADError(
+                f"{change['part_id']}: end does not contact its frame ({distance} mm)"
+            )
+        checks.append(dict(**change, distance_mm=distance))
+    return checks
+
+
 def audit_contacts(plan, document):
     """Verify actual solid-to-solid contact, not merely touching bounding boxes."""
     import gmsh
@@ -268,6 +283,7 @@ def audit_contacts(plan, document):
     gmsh.option.setNumber("General.Terminal", 0)
     checks = 0
     samples = None
+    frame_contacts = []
     try:
         with tempfile.TemporaryDirectory(prefix="webcad-contacts-") as temporary:
             path = Path(temporary) / "part.brep"
@@ -285,6 +301,7 @@ def audit_contacts(plan, document):
                 solids[part["id"]] = bodies[0]
             if plan.get("config", {}).get("joint_policy") == "web":
                 samples = _audit_web_samples(plan, solids, gmsh.model.occ)
+            frame_contacts = _audit_frame_contacts(plan, solids, gmsh.model.occ)
             for i, part in enumerate(parts):
                 depth = np.minimum(high[i], high[i + 1 :]) - np.maximum(
                     low[i], low[i + 1 :]
@@ -324,6 +341,7 @@ def audit_contacts(plan, document):
     }
     if samples is not None:
         result["web_samples"] = samples
+    result["frame_contacts"] = frame_contacts
     if plan["config"]["gap_mm"] == 0 and len(components) != 1:
         raise WebCADError(f"Production assembly is disconnected: {result}")
     return result

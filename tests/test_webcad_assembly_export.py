@@ -12,6 +12,7 @@ from src.integrations.webcad.client import UncertainCallError, WebCADError
 from src.integrations.webcad.production_export import (
     IDENTITY,
     _audit_door_clearance,
+    _audit_frame_contacts,
     _audit_targets,
     _audit_web_samples,
     audit_contacts,
@@ -187,6 +188,16 @@ class AuditTargetTests(unittest.TestCase):
 
 
 class AssemblyExportTests(unittest.TestCase):
+    def test_direct_frame_contact_cannot_be_replaced_by_graph_connectivity(self):
+        p = dict(frame_contact_adjustments=[dict(part_id="member", frame_id="frame")])
+        occ = Mock()
+        solids = {"member": (3, 1), "frame": (3, 2)}
+        occ.getDistance.return_value = (0.0,)
+        self.assertEqual(len(_audit_frame_contacts(p, solids, occ)), 1)
+        occ.getDistance.return_value = (50.0,)
+        with self.assertRaisesRegex(WebCADError, "does not contact its frame"):
+            _audit_frame_contacts(p, solids, occ)
+
     def client(self, after=None, response=None):
         client = Mock()
         client.select_session.return_value = dict(documentId="doc1")

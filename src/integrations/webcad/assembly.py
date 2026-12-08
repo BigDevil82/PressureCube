@@ -9,15 +9,18 @@ from dataclasses import asdict
 import numpy as np
 
 from src.integrations.webcad.production import (
+    FACE_NORMALS,
     RANK,
     TOL,
     _make_part,
     _omit_end_ring,
     _place,
     _reconcile_grids,
+    _restore_frame_contacts,
     _stock_members,
     _subtract,
     _verify_layout,
+    overlap_pairs,
 )
 from src.structure.layout import create_layout_engine
 
@@ -268,6 +271,93 @@ def _end_copes(part, host, joint, end, tools, tool_cache, envelope):
     )
 
 
+def _corner_copes(parts, tools, tool_cache):
+    """Keep both folded-face members at their frame; notch the incoming end."""
+    lookup = {p["id"]: p for p in parts}
+    connections = []
+    for host_id, member_id in overlap_pairs(parts):
+        host, part = lookup[host_id], lookup[member_id]
+        if (
+            host["beam_type"] == "FRAME"
+            or part["beam_type"] == "FRAME"
+            or host["axis"] == part["axis"]
+            or np.dot(FACE_NORMALS[host["face"]], FACE_NORMALS[part["face"]]) != 0
+        ):
+            continue
+        axis, h = part["axis"], host["axis"]
+        b, hb = part["bounds_mm"], host["bounds_mm"]
+        at_start = hb[axis] - TOL <= b[axis] <= hb[axis + 3] + TOL
+        at_end = hb[axis] - TOL <= b[axis + 3] <= hb[axis + 3] + TOL
+        if at_start == at_end:
+            raise ValueError("A folded-face cope must be at one member end")
+        box = list(b)
+        if b[h] + TOL < hb[h + 3] < b[h + 3] - TOL:
+            plane = hb[h + 3]
+            box[h], box[h + 3] = b[h] - 1, plane
+        elif b[h] + TOL < hb[h] < b[h + 3] - TOL:
+            plane = hb[h]
+            box[h], box[h + 3] = plane, b[h + 3] + 1
+        else:
+            raise ValueError(
+                "Folded-face end has no remaining section above/below its cope"
+            )
+        box[axis] = b[axis] - 1 if at_start else hb[axis] - 1
+        box[axis + 3] = hb[axis + 3] + 1 if at_start else b[axis + 3] + 1
+        transverse = next(j for j in range(3) if j not in (axis, h))
+        box[transverse] -= 1
+        box[transverse + 3] += 1
+        key = tuple(round(v, 6) for v in box)
+        if key not in tool_cache:
+            tool = _box_tool(box, len(tools) + 1)
+            tools.append(tool)
+            tool_cache[key] = tool["id"]
+        part.setdefault("cut_ids_a", []).append(tool_cache[key])
+
+        own, other = web_geometry(part), web_geometry(host)
+        if (
+            own is None
+            or other is None
+            or own["width_axis"] != transverse
+            or other["width_axis"] != transverse
+        ):
+            raise ValueError("Unsupported folded-face web orientation")
+        lo = max(own["web_low"], other["web_low"])
+        hi = min(own["web_high"], other["web_high"])
+        a = max(b[axis], hb[axis], other["clear_low"])
+        z = min(b[axis + 3], hb[axis + 3], other["clear_high"])
+        host_flat = z - a > TOL
+        if not host_flat:
+            a, z = max(b[axis], hb[axis]), min(b[axis + 3], hb[axis + 3])
+        if hi - lo <= TOL or z - a <= TOL:
+            raise ValueError("Folded-face connection has no common material strip")
+        samples = []
+        for f, g in (
+            (0.5, 0.5),
+            (0.25, 0.25),
+            (0.25, 0.75),
+            (0.75, 0.25),
+            (0.75, 0.75),
+        ):
+            point = list(part["start_mm"])
+            point[h], point[axis] = plane, a + (z - a) * f
+            point[transverse] = lo + (hi - lo) * g
+            samples.append(point)
+        flat_web = host_flat and own["clear_low"] < plane < own["clear_high"]
+        connections.append(
+            dict(
+                member_id=member_id,
+                host_id=host_id,
+                mode="corner",
+                end="start" if at_start else "end",
+                contact_plane_mm=plane,
+                sample_points_mm=samples,
+                flat_web_patch_mm2=(hi - lo) * (z - a) if flat_web else 0,
+                contact_kind="web_to_web" if flat_web else "web_to_flange",
+            )
+        )
+    return connections
+
+
 def build_assembly_plan(model, config):
     if config.gap_mm:
         raise ValueError("Web assembly currently requires zero nominal gap")
@@ -321,9 +411,25 @@ def build_assembly_plan(model, config):
             parts.append(part)
             record["part_ids"].append(part["id"])
         records.append(record)
+    frame_changes = _restore_frame_contacts(parts, records)
+    # A same-face web end must not be silently moved away from its planned joint.
+    if any(
+        j["member_id"] == c["part_id"] and j["end"] == c["end"]
+        for c in frame_changes
+        for j in connections
+    ):
+        raise ValueError("Restoring a frame end conflicts with a same-face web joint")
+    corners = _corner_copes(parts, tools, tool_cache)
+    connections += corners
     summary = _verify_layout(model, stocks, records, parts, omitted, True)
     summary["uncut_steel_mass_kg"] = summary.pop("steel_mass_kg")
-    summary.update(cutting_tools=len(tools), web_connections=len(connections))
+    summary.update(
+        cutting_tools=len(tools),
+        web_connections=len(connections) - len(corners),
+        corner_connections=len(corners),
+        restored_frame_ends=len(frame_changes),
+        corner_flange_contacts=sum(c["contact_kind"] != "web_to_web" for c in corners),
+    )
     return dict(
         units="mm",
         reference="steel_outer_faces_excluding_cladding",
@@ -342,7 +448,7 @@ def build_assembly_plan(model, config):
         stocks=records,
         omitted_stocks=omitted,
         grid_adjustments=grid_changes,
-        frame_contact_adjustments=[],
+        frame_contact_adjustments=frame_changes,
         connections=connections,
         cutting_tools=tools,
         door_clearance=door,
