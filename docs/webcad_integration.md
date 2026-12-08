@@ -6,7 +6,7 @@
 
 ### 腹板接入统一规则（2026-12-08，A 整舱几何验证通过）
 
-新增 `assembly.py`，由 `ProductionConfig(joint_policy="web")` 选择，复用原 `webcad_production.py` 创建入口；Python API 的旧外包框模式仍保留，CLI 默认选择新腹板模式。A 已完成平台整舱几何核对；B 曾完成原 367 构件版本核对，最新省略近边梁版本按用户要求跳过详细检查；C 尚未完成新规则的平台验证。这些检查均不等同于加工或连接承载力验收。
+新增 `assembly.py`，由 `ProductionConfig(joint_policy="web")` 选择，复用原 `webcad_production.py` 创建入口；Python API 的旧外包框模式仍保留，CLI 默认选择新腹板模式。A 已完成平台整舱几何核对；B 曾完成原 367 构件版本核对，最新省略近边梁版本及 C 的最新试建均按用户要求跳过详细检查。这些检查均不等同于加工或连接承载力验收。
 
 - 框架角柱全高贯通，水平框架缩至柱外壁；各侧面竖向构件优先于正交水平梁。
 - H 型钢、槽钢的接入端伸至宿主腹板表面；按标准截面的翼缘、腹板、根部圆角和槽钢斜度确定平直腹板区。矩形管按外壁接触，不把接入构件伸入空心管。
@@ -39,6 +39,12 @@
 B 原近边梁的实体净距分别为 22.5/10 mm，因此省略顶、底面四排、30 段实体（包含右侧同排的突出仓延续段），钢构件由 367 减为 337。用户已删除可见钢构件，页面实际仅剩 133 个隐藏切削体；先清理这些残留，再用统一 CLI 创建省略版本，保留 5 个立面、剖切辅助节点。最新记录位于 `results/webcad/assembly_20261208/B_edge_clearance_100/rebuild/`；按用户要求不运行整舱 BREP 和接触检查，状态明确为 `created_unverified`，不声明几何或加工验收通过。B 的 29 处折面节点翼缘接触限制仍保留。
 
 同轮修复辅助节点的缓存编号误报：平台保存时会重写 `shapeReuseKey`、`$shapeRef` 及注册表 `shapeId`，但辅助几何的 BREP 和节点属性不变。现在解析引用后比较实际 BREP 与其余属性，真实几何、可见性或节点增删仍拒绝通过。支持 `--audit-only --plan ...` 仅复查已有导出，不重复创建；旧 B 的 367 构件版本通过该入口完成核对。用户明确不需详细检查时可用 `--skip-geometry-audit`，只核对返回数量、节点身份及隐藏状态，并标为未验收。存在 `corner_flange_contacts` 时，即使几何检查通过也记录 `connection_review_required=true`、`manufacturing_accepted=false`。
+
+#### C 最新规则试建
+
+在 `C_L12_MultiWindows`（`7351532481654784`）确认无旧钢构件后，用同一 CLI 按 `--case C --joint-policy web --edge-clearance-mm 100 --skip-geometry-audit` 创建 461 个钢构件和 187 个隐藏切削体，保留 5 个立面、剖切辅助节点。此前手动约定省略的 C 顶、底面靠边支撑排仍省略；采用固定门宽和最新跨面切削，草案记录 23 处恢复框架端点，`corner_flange_contacts=0`。这里只记录草案节点信息，不把它当作实际 BREP 检查结果。
+
+全部 648 个节点返回创建成功，保存后的身份、隐藏状态及辅助节点保持核对通过。批量调用约 62.78 秒，连同保存约 94.23 秒；按用户要求不运行详细几何检查，状态为 `created_unverified`。记录位于 `results/webcad/assembly_20261208/C_create_current/`，不跟踪。`hasBackendSave=false`，仍需网页保存并由平台确认后台持久化。
 
 依据：`docs/WebCAD对接` 下的两份 PDF、任务说明和登录示例。实时 `cad.node.describe_type` 的 `createSchema` 优先于静态文档。只使用 HTTP，不引入 MCP 客户端。
 
