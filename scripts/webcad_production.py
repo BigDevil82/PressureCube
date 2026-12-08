@@ -21,6 +21,7 @@ from src.integrations.webcad.production import (
     namespace_plan,
 )
 from src.integrations.webcad.production_export import (
+    audit_saved_export,
     clear_known_tests,
     export_production_plan,
     write_production_files,
@@ -30,6 +31,16 @@ from src.integrations.webcad.production_export import (
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--confirm-create", action="store_true")
+    parser.add_argument(
+        "--skip-geometry-audit",
+        action="store_true",
+        help="Explicitly skip detailed BREP verification; mark created model unverified",
+    )
+    parser.add_argument(
+        "--audit-only",
+        action="store_true",
+        help="Verify an existing export without creating or deleting nodes",
+    )
     parser.add_argument("--case", choices=["A", "B", "C"])
     parser.add_argument(
         "--plan",
@@ -41,6 +52,12 @@ def main():
     parser.add_argument("--boolean-cuts", action="store_true")
     parser.add_argument("--joint-policy", choices=["web", "envelope"], default="web")
     parser.add_argument("--omit-edge-supports", action="store_true")
+    parser.add_argument(
+        "--edge-clearance-mm",
+        type=float,
+        default=100,
+        help="Minimum roof/floor longitudinal clearance from outer frames; 0 disables omission",
+    )
     parser.add_argument(
         "--replace-model",
         action="store_true",
@@ -60,6 +77,18 @@ def main():
         "--clear-test-record", "--clear-record", type=Path, action="append", default=[]
     )
     args = parser.parse_args()
+    if args.audit_only and (
+        not args.plan
+        or args.case
+        or args.confirm_create
+        or args.replace_model
+        or args.clear_test_record
+        or args.local_audit
+        or args.skip_geometry_audit
+    ):
+        parser.error(
+            "--audit-only requires --plan and cannot be combined with creation/deletion flags"
+        )
     if args.case and args.plan:
         parser.error("Use --case or --plan, not both")
     model = (
@@ -77,6 +106,7 @@ def main():
                 end_ring_threshold_mm=args.end_ring_threshold_mm,
                 boolean_cuts=args.boolean_cuts,
                 joint_policy=args.joint_policy,
+                edge_clearance_mm=args.edge_clearance_mm,
                 omit_edge_supports=bool(
                     args.omit_edge_supports
                     or (args.case and CASES[args.case].get("omit_edge_supports", False))
@@ -89,7 +119,8 @@ def main():
         plan["layout_parameters"] = asdict(model.params)
         prefix = f"case-{args.case.lower()}-{uuid4().hex[:12]}-"
         namespace_plan(plan, prefix)
-    write_production_files(plan, args.output_dir)
+    if not args.audit_only:
+        write_production_files(plan, args.output_dir)
     print(json.dumps(plan["summary"], ensure_ascii=False, indent=2), flush=True)
     if args.local_audit:
         from src.integrations.webcad.assembly_geometry import audit_local_assembly
@@ -100,7 +131,7 @@ def main():
         audit = audit_local_assembly(plan, on_progress=lambda s: print(s, flush=True))
         write_json(args.output_dir / "local_audit.json", audit)
         print(json.dumps(audit, ensure_ascii=False), flush=True)
-    if not args.confirm_create:
+    if not args.confirm_create and not args.audit_only:
         print("Offline plan only; no platform changes")
         return
     if not args.document_id or not args.ca_bundle:
@@ -126,15 +157,26 @@ def main():
                 args.output_dir / "test_cleanup.json",
             )
             print("Recorded nodes removed; actual saved document is empty", flush=True)
-        result = export_production_plan(
-            plan,
-            client,
-            args.output_dir / "export_manifest.json",
-            args.document_id,
-            on_progress=lambda n, total: print(
-                f"Created {n}/{total}; auditing saved BREP...", flush=True
-            ),
-        )
+        manifest = args.output_dir / "export_manifest.json"
+        if args.audit_only:
+            result = audit_saved_export(plan, client, manifest, args.document_id)
+        else:
+            result = export_production_plan(
+                plan,
+                client,
+                manifest,
+                args.document_id,
+                on_progress=lambda n, total: print(
+                    f"Created {n}/{total}; "
+                    + (
+                        "saving model..."
+                        if args.skip_geometry_audit
+                        else "auditing saved BREP..."
+                    ),
+                    flush=True,
+                ),
+                audit_geometry=not args.skip_geometry_audit,
+            )
         print(
             json.dumps(
                 {
@@ -144,15 +186,23 @@ def main():
                         "batch_seconds",
                         "total_seconds",
                         "has_backend_save",
+                        "verification_seconds",
                     ]
+                    if k in result
                 }
             ),
             flush=True,
         )
-        print(
-            f"Verified {result['audit']['verified_parts']} single-solid parts; no steel overlaps",
-            flush=True,
-        )
+        if result.get("geometry_audit_skipped"):
+            print(
+                f"Created {len(plan['parts'])} members; detailed geometry audit skipped",
+                flush=True,
+            )
+        else:
+            print(
+                f"Verified {result['audit']['verified_parts']} single-solid parts; no steel overlaps",
+                flush=True,
+            )
     finally:
         client.close()
 

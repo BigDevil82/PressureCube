@@ -34,6 +34,81 @@ def _auxiliary_nodes(document):
     }
 
 
+def _audit_auxiliary_preservation(before, after):
+    """Compare auxiliary geometry, not regenerated serialization cache IDs."""
+
+    def content(document):
+        registry = {
+            r["key"]: r["brep"] for r in document["properties"].get("shapeRegistry", [])
+        }
+
+        def resolve(value):
+            if isinstance(value, list):
+                return [resolve(v) for v in value]
+            if not isinstance(value, dict):
+                return value
+            if set(value) == {"$shapeRef"}:
+                return {"brep": registry[value["$shapeRef"]]}
+            return {k: resolve(v) for k, v in value.items() if k != "shapeReuseKey"}
+
+        return resolve(_auxiliary_nodes(document))
+
+    if content(before) != content(after):
+        raise WebCADError("Existing facade/clipping auxiliary nodes were not preserved")
+    return dict(preserved_auxiliaries=len(_auxiliary_nodes(before)))
+
+
+def _verify_saved_document(plan, record, document):
+    record["auxiliary_audit"] = _audit_auxiliary_preservation(
+        record["before_document"], document
+    )
+    record["audit"] = audit_production_document(plan, document)
+    record["contacts"] = audit_contacts(plan, document)
+    record["has_backend_save"] = document["properties"].get("hasBackendSave")
+    record["connection_review_required"] = bool(
+        plan["summary"].get("corner_flange_contacts", 0)
+    )
+    record["geometry_accepted"] = True
+    record["manufacturing_accepted"] = not record["connection_review_required"]
+    record["status"] = "verified"
+
+
+def audit_saved_export(plan, client, manifest_path, document_id):
+    """Resume read-only verification; never recreate an already submitted batch."""
+    path = Path(manifest_path)
+    record = json.loads(path.read_text(encoding="utf-8"))
+    if record["target"]["documentId"] != document_id or record[
+        "request"
+    ] != production_request(plan):
+        raise WebCADError("Saved export target or request differs from the plan")
+    client.authenticate()
+    if client.select_session().get("documentId") != document_id:
+        raise WebCADError("Saved export editor mismatch")
+    record.setdefault("verification_history", []).append(
+        {k: record[k] for k in ("status", "error", "last_stage") if k in record}
+    )
+    start = perf_counter()
+    try:
+        record.update(
+            status="auditing", geometry_accepted=False, manufacturing_accepted=False
+        )
+        record["document"] = client.call_tool("cad.document.save")
+        write_json(path, record)
+        _verify_saved_document(plan, record, record["document"])
+        record.pop("error", None)
+        record.pop("last_stage", None)
+        record["verification_seconds"] = perf_counter() - start
+        record["verified_without_recreation"] = True
+    except Exception as exc:
+        record.update(
+            status="interrupted", error=str(exc), manufacturing_accepted=False
+        )
+        raise
+    finally:
+        write_json(path, record)
+    return record
+
+
 def _audit_targets(plan, document):
     """Retained cutters are export targets, but never physical steel members."""
     nodes = saved_nodes(document)
@@ -384,7 +459,12 @@ def clear_known_tests(client, document_id, record_paths, output):
 
 
 def export_production_plan(
-    plan, client: WebCADClient, manifest_path, document_id, on_progress=None
+    plan,
+    client: WebCADClient,
+    manifest_path,
+    document_id,
+    on_progress=None,
+    audit_geometry=True,
 ):
     path = Path(manifest_path)
     if path.exists():
@@ -443,18 +523,24 @@ def export_production_plan(
         record["document"] = client.call_tool("cad.document.save")
         record["status"] = "saved"
         write_json(path, record)
-        if _auxiliary_nodes(record["document"]) != auxiliaries:
-            raise WebCADError(
-                "Existing facade/clipping auxiliary nodes were not preserved"
+        if audit_geometry:
+            _verify_saved_document(plan, record, record["document"])
+        else:
+            record["auxiliary_audit"] = _audit_auxiliary_preservation(
+                before, record["document"]
             )
-        record["audit"] = audit_production_document(plan, record["document"])
-        record["contacts"] = audit_contacts(plan, record["document"])
+            _audit_targets(plan, record["document"])
+            record.update(
+                status="created_unverified",
+                geometry_accepted=False,
+                manufacturing_accepted=False,
+                geometry_audit_skipped=True,
+                has_backend_save=record["document"]["properties"].get("hasBackendSave"),
+                connection_review_required=bool(
+                    plan["summary"].get("corner_flange_contacts", 0)
+                ),
+            )
         record["total_seconds"] = perf_counter() - start
-        record["has_backend_save"] = record["document"]["properties"].get(
-            "hasBackendSave"
-        )
-        record["status"] = "verified"
-        record["manufacturing_accepted"] = True
         write_json(path, record)
     except Exception as exc:
         record["manufacturing_accepted"] = False

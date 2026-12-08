@@ -12,14 +12,17 @@ from src.integrations.webcad.client import UncertainCallError, WebCADError
 from src.integrations.webcad.production_export import (
     IDENTITY,
     _audit_door_clearance,
+    _audit_auxiliary_preservation,
     _audit_frame_contacts,
     _audit_targets,
     _audit_web_samples,
     audit_contacts,
+    audit_saved_export,
     audit_production_document,
     export_production_plan,
     saved_nodes,
 )
+from src.integrations.webcad.production import production_request
 
 
 MODULE = "src.integrations.webcad.production_export"
@@ -94,6 +97,45 @@ def document():
 
 
 class AuditTargetTests(unittest.TestCase):
+    def test_auxiliary_cache_ids_can_change_only_when_geometry_and_properties_match(
+        self,
+    ):
+        before = {
+            "properties": {
+                "nodes": [
+                    dict(
+                        classKey="ClippingBoxNode",
+                        properties=dict(
+                            id="clip",
+                            visible=True,
+                            shapeReuseKey="cache-old",
+                            shapeVis={"$shapeRef": "old"},
+                        ),
+                    )
+                ],
+                "shapeRegistry": [
+                    dict(key="old", brep="same geometry", shapeId="old-id", refCount=1)
+                ],
+            }
+        }
+        after = deepcopy(before)
+        after["properties"]["nodes"][0]["properties"].update(
+            shapeReuseKey="cache-new", shapeVis={"$shapeRef": "new"}
+        )
+        after["properties"]["shapeRegistry"][0].update(
+            key="new", shapeId="new-id", refCount=2
+        )
+        self.assertEqual(
+            _audit_auxiliary_preservation(before, after)["preserved_auxiliaries"], 1
+        )
+        changed = deepcopy(after)
+        changed["properties"]["shapeRegistry"][0]["brep"] = "different geometry"
+        with self.assertRaises(WebCADError):
+            _audit_auxiliary_preservation(before, changed)
+        after["properties"]["nodes"][0]["properties"]["visible"] = False
+        with self.assertRaises(WebCADError):
+            _audit_auxiliary_preservation(before, after)
+
     def test_auxiliaries_and_hidden_tools_are_retained_without_becoming_members(self):
         doc = document()
         original = deepcopy(doc)
@@ -188,6 +230,57 @@ class AuditTargetTests(unittest.TestCase):
 
 
 class AssemblyExportTests(unittest.TestCase):
+    def test_explicit_skip_does_not_run_geometry_checks_or_claim_acceptance(self):
+        client = self.client()
+        with (
+            tempfile.TemporaryDirectory() as td,
+            patch(f"{MODULE}.audit_production_document") as audit,
+            patch(f"{MODULE}.audit_contacts") as contacts,
+        ):
+            result = export_production_plan(
+                plan(), client, Path(td) / "manifest.json", "doc1", audit_geometry=False
+            )
+            audit.assert_not_called()
+            contacts.assert_not_called()
+            self.assertEqual(result["status"], "created_unverified")
+            self.assertFalse(result["geometry_accepted"])
+            self.assertFalse(result["manufacturing_accepted"])
+            self.assertTrue(result["geometry_audit_skipped"])
+
+    def test_audit_resume_does_not_create_or_delete_nodes_and_flags_flange_review(self):
+        p = plan()
+        p["summary"]["corner_flange_contacts"] = 29
+        client = Mock()
+        client.select_session.return_value = dict(documentId="doc1")
+        client.call_tool.return_value = document()
+        record = dict(
+            status="interrupted",
+            error="cache IDs changed",
+            target=dict(documentId="doc1"),
+            request=production_request(p),
+            before_document={"properties": {"nodes": auxiliaries()}},
+        )
+        with (
+            tempfile.TemporaryDirectory() as td,
+            patch(
+                f"{MODULE}.audit_production_document",
+                return_value={"verified_parts": 1},
+            ),
+            patch(f"{MODULE}.audit_contacts", return_value={}),
+        ):
+            path = Path(td) / "manifest.json"
+            path.write_text(json.dumps(record), encoding="utf-8")
+            result = audit_saved_export(p, client, path, "doc1")
+            self.assertEqual(result["status"], "verified")
+            self.assertTrue(result["geometry_accepted"])
+            self.assertFalse(result["manufacturing_accepted"])
+            self.assertTrue(result["connection_review_required"])
+            self.assertTrue(result["verified_without_recreation"])
+            self.assertEqual(
+                result["verification_history"][0]["error"], "cache IDs changed"
+            )
+            client.call_tool.assert_called_once_with("cad.document.save")
+
     def test_direct_frame_contact_cannot_be_replaced_by_graph_connectivity(self):
         p = dict(frame_contact_adjustments=[dict(part_id="member", frame_id="frame")])
         occ = Mock()

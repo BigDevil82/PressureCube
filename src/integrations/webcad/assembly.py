@@ -102,6 +102,79 @@ def _omit_edge_supports(stocks, width):
     return kept, omitted
 
 
+def near_edge_members(parts, width_mm, minimum_mm):
+    """Find roof/floor longitudinals by section-edge clearance to outer frames."""
+    if minimum_mm < 0:
+        raise ValueError("Edge clearance must be nonnegative")
+    if minimum_mm == 0:
+        return []
+    frames = [
+        p
+        for p in parts
+        if p["beam_type"] == "FRAME"
+        and p["axis"] == 1
+        and p["face"] in ("top", "bottom")
+        and (abs(p["bounds_mm"][0]) < TOL or abs(p["bounds_mm"][3] - width_mm) < TOL)
+    ]
+    omitted = []
+    for part in parts:
+        if (
+            part["beam_type"] == "FRAME"
+            or part["axis"] != 1
+            or part["face"] not in ("top", "bottom")
+        ):
+            continue
+        b = part["bounds_mm"]
+        candidates = []
+        for frame in frames:
+            f = frame["bounds_mm"]
+            if (
+                frame["face"] == part["face"]
+                and min(b[4], f[4]) - max(b[1], f[1]) > TOL
+            ):
+                gap = max(b[0] - f[3], f[0] - b[3])
+                candidates.append((gap, frame["id"]))
+        if candidates:
+            gap, frame_id = min(candidates)
+            if gap < minimum_mm - TOL:
+                omitted.append(
+                    dict(
+                        id=part["id"],
+                        frame_id=frame_id,
+                        clear_gap_mm=float(gap),
+                        threshold_mm=minimum_mm,
+                    )
+                )
+    return omitted
+
+
+def _omit_close_edge_stocks(stocks, width, minimum):
+    proxies = [
+        dict(
+            id=i,
+            axis=s["axis"],
+            face=s["face"],
+            beam_type=s["beam_type"],
+            bounds_mm=_bounds(s),
+        )
+        for i, s in enumerate(stocks)
+    ]
+    close = {p["id"]: p for p in near_edge_members(proxies, width, minimum)}
+    omitted = [
+        dict(
+            source_ids=s["source_ids"],
+            section_name=s["section_name"],
+            nominal_x_mm=float(s["start"][0]),
+            clear_gap_mm=close[i]["clear_gap_mm"],
+            threshold_mm=minimum,
+            reason="section_edge_clearance_below_threshold",
+        )
+        for i, s in enumerate(stocks)
+        if i in close
+    ]
+    return [s for i, s in enumerate(stocks) if i not in close], omitted
+
+
 def _place_door(stocks, model):
     """Move the jamb on the door face only; width denotes finished clear width."""
     door, ext = model.params.door, model.params.extension
@@ -372,6 +445,10 @@ def build_assembly_plan(model, config):
         omitted += extra
     stocks = sorted((_place(s, zones) for s in stocks), key=_priority)
     grid_changes = _reconcile_grids(stocks, zones, 0)
+    stocks, close_edges = _omit_close_edge_stocks(
+        stocks, model.params.width * 1000, config.edge_clearance_mm
+    )
+    omitted += close_edges
     door = _place_door(stocks, model)
     parts, records, tools, connections = [], [], [], []
     tool_cache = {}
