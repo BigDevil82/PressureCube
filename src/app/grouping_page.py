@@ -20,8 +20,22 @@ def render_grouping(session):
         st.info("请先生成参数化模型。")
         return
 
-    params = session.params
-    model = session.model
+    controls, content = st.columns([1, 3], gap="large")
+    with controls, st.container(border=True, key="embedded_grouping_controls"):
+        st.subheader("分析设置")
+        pressure_kpa = st.number_input(
+            "设计内压 (kPa)",
+            min_value=0.0,
+            value=float(session.analysis.pressure_pa) / 1000.0,
+            step=1.0,
+            key="group_pressure_kpa",
+        )
+    with content:
+        render_grouping_workflow(session, pressure_kpa)
+
+
+def render_grouping_workflow(session, pressure_kpa):
+    params, model = session.params, session.model
     grouping = session.grouping
 
     class StreamlitLogBuffer(StringIO):
@@ -77,16 +91,6 @@ def render_grouping(session):
                 value = f"{value:.2f} m"
             rows.append({"拓扑参数": labels.get(key, key), "最终取值": value})
         return rows
-
-    with st.expander("分析设置", expanded=False):
-        st.header("分析设置")
-        pressure_kpa = st.number_input(
-            "设计内压 (kPa)",
-            min_value=0.0,
-            value=float(session.analysis.pressure_pa) / 1000.0,
-            step=1.0,
-            key="group_pressure_kpa",
-        )
 
     st.subheader("当前参数化模型")
     summary_cols = st.columns(4)

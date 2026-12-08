@@ -29,7 +29,8 @@ def render_parametric(session, optimizer=None):
     defaults = hydrate_defaults()
     defaults["layout_mode"] = "engineering"
 
-    with st.expander("几何、截面与视图参数", expanded=True):
+    controls, content = st.columns([1, 3], gap="large")
+    with controls, st.container(height=640, border=True, key="embedded_model_controls"):
         layout_mode = "engineering"
 
         st.header("⚙️ 几何参数控制")
@@ -161,7 +162,9 @@ def render_parametric(session, optimizer=None):
         sec_idx=sec_idx,
         brace_idx=brace_idx,
     )
-    if st.button("生成 / 更新模型", key="manual_generate_model") or (
+    if controls.button(
+        "生成 / 更新模型", key="manual_generate_model", width="stretch"
+    ) or (
         session.has_model() and any(defaults[k] != value for k, value in inputs.items())
     ):
         try:
@@ -169,8 +172,9 @@ def render_parametric(session, optimizer=None):
             model = build_draft_model(draft, section_library)
             session.set_model_bundle(model.params, model, section_library)
         except (ValueError, ValidationError) as exc:
-            st.error(str(exc))
+            controls.error(str(exc))
     if not session.has_model():
+        content.info("尚未创建模型。")
         return
     params, model = session.params, session.model
     result_key = st.session_state.pop("pending_result_binding", None)
@@ -178,11 +182,20 @@ def render_parametric(session, optimizer=None):
         st.session_state[result_key]["model_signature"] = session.model_bundle[
             "signature"
         ]
-    display_model, display_label = model, "原始模型"
     figure = build_structure_figure(
         model, show_plates=show_plates, show_nodes=show_nodes
     )
 
+    with content:
+        render_model_and_optimization(
+            session, params, model, section_library, figure, optimizer
+        )
+
+
+def render_model_and_optimization(
+    session, params, model, section_library, figure, optimizer
+):
+    display_model, display_label = model, "原始模型"
     col1, col2 = st.columns([3, 1])
     with col1:
         st.caption(f"当前显示: {display_label}")
@@ -190,7 +203,7 @@ def render_parametric(session, optimizer=None):
 
     with col2:
         st.subheader("📊 结构统计")
-        st.metric("布局模式", "工程版" if layout_mode == "engineering" else "研究版")
+        st.metric("布局模式", "工程版")
         st.caption(f"截面库: {section_library.file_path}")
         st.metric("当前视图", display_label)
         st.metric("总质量 (估算)", f"{display_model.calculate_mass_kg():.2f} kg")

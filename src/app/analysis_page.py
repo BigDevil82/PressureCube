@@ -24,7 +24,9 @@ def render_analysis(session):
 
     model = session.model
     analysis = session.analysis
-    with st.expander("分析参数设置", expanded=True):
+    controls, content = st.columns([1, 3], gap="large")
+    with controls, st.container(border=True, key="embedded_analysis_controls"):
+        st.subheader("分析参数设置")
         mesh_size = st.slider(
             "网格大小 (m)", 0.1, 1.0, float(analysis.mesh_size), 0.05, key="mesh_size"
         )
@@ -60,6 +62,27 @@ def render_analysis(session):
             num_modes = analysis.num_modes
         run_analysis = st.button("运行分析", type="primary", width="stretch")
 
+    with content:
+        render_analysis_summary(session, model)
+        if run_analysis:
+            try:
+                with st.spinner("正在生成网格并运行分析..."):
+                    solve_analysis(
+                        analysis,
+                        model,
+                        mesh_size=mesh_size,
+                        pressure_pa=pressure_pa,
+                        load_case=load_case,
+                        num_modes=num_modes,
+                        modal=modal,
+                    )
+                st.success(f"{analysis_type}完成。")
+            except Exception as exc:
+                st.error(f"分析失败: {exc}")
+        render_analysis_results(analysis)
+
+
+def render_analysis_summary(session, model):
     col1, col2 = st.columns([3, 1])
     with col1:
         params = session.params
@@ -143,22 +166,8 @@ def render_analysis(session):
             )
             st.metric("总质量", f"{model.calculate_mass_kg():.1f} kg")
 
-    if run_analysis:
-        try:
-            with st.spinner("正在生成网格并运行分析..."):
-                solve_analysis(
-                    analysis,
-                    model,
-                    mesh_size=mesh_size,
-                    pressure_pa=pressure_pa,
-                    load_case=load_case,
-                    num_modes=num_modes,
-                    modal=analysis_type == "模态分析",
-                )
-            st.success(f"{analysis_type}完成。")
-        except Exception as exc:
-            st.error(f"❌ 分析失败: {exc}")
 
+def render_analysis_results(analysis):
     if (
         analysis.analysis_done
         and analysis.analysis_type == "静力分析"
@@ -284,5 +293,5 @@ def render_analysis(session):
         )
         st.plotly_chart(figure, width="stretch")
 
-    elif not run_analysis:
+    else:
         st.info("尚无分析结果。")
