@@ -30,7 +30,7 @@ def render_parametric(session, optimizer=None):
     defaults["layout_mode"] = "engineering"
 
     controls, content = st.columns([1, 3], gap="large")
-    with controls, st.container(height=640, border=True, key="embedded_model_controls"):
+    with controls, st.container(height=1280, border=True, key="embedded_model_controls"):
         layout_mode = "engineering"
 
         st.header("⚙️ 几何参数控制")
