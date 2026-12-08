@@ -37,6 +37,7 @@ class GroupingDesignState:
     optimization_result: Any = None
     discovery_signature: str = ""
     discovery_pressure_pa: float = 0.0
+    optimization_log: str = ""
 
 
 class AppSession:
@@ -98,8 +99,10 @@ class AppSession:
         if previous_signature != signature:
             self.reset_analysis()
             self.reset_grouping()
-            self._state.pop("workspace_job_log", None)
-            for key in ("last_optimization_result", "last_rl_optimization_result"):
+            for key, log in (
+                ("last_optimization_result", "last_ga_optimization_log"),
+                ("last_rl_optimization_result", "last_rl_optimization_log"),
+            ):
                 result = self._state.get(key)
                 if (
                     result
@@ -107,6 +110,7 @@ class AppSession:
                     and key != self._state.get("pending_result_binding")
                 ):
                     self._state.pop(key)
+                    self._state.pop(log, None)
 
     def reset_analysis(self):
         self._state[self._ANALYSIS_STATE_KEY] = AnalysisState()

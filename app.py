@@ -4,6 +4,7 @@ from io import StringIO
 import streamlit as st
 from jsonschema import ValidationError
 
+from src.app.analysis_page import render_analysis
 from src.app.chat_jobs import (
     FIELDS,
     RESULT_KEYS,
@@ -19,6 +20,7 @@ from src.app.design_chat import (
     api_key,
     build_draft_model,
     chat_parameters,
+    common_intent,
     lookup_entity,
     prepare_draft,
     request_intent,
@@ -26,13 +28,11 @@ from src.app.design_chat import (
 )
 from src.app.design_workspace import (
     analysis_summary,
-    analysis_view,
     model_summary,
-    model_view,
     optimization_summary,
-    optimization_view,
     select_view,
 )
+from src.app.grouping_page import render_grouping
 from src.app.parameter_editor import (
     calculation_patch,
     calculation_rows,
@@ -41,7 +41,16 @@ from src.app.parameter_editor import (
     validation_message,
 )
 from src.app.parametric_helpers import default_ui_state, hydrate_defaults
+from src.app.parametric_page import render_parametric
 from src.app.session import AppSession
+from src.app.workspace_state import (
+    ANALYSIS_TAB,
+    GROUPING_TAB,
+    MODEL_TAB,
+    show_tab,
+    sync_job,
+    sync_model,
+)
 from src.structure.section_library import SectionLibrary
 
 st.set_page_config(layout="wide", page_title="增压舱设计工作台")
@@ -176,11 +185,12 @@ def adopt_result(session, kind):
         raise ValueError("该方案未通过有限元校核，未替换当前模型。")
     model = optimization_model(session, result)
     session.set_model_bundle(model.params, model, session.section_library)
+    sync_model(hydrate_defaults())
     st.session_state[key] = {
         **result,
         "model_signature": session.model_bundle["signature"],
     }
-    st.session_state["workspace_view"] = "模型"
+    show_tab(MODEL_TAB, kind)
     st.session_state.pop("design_draft", None)
     st.session_state.pop("design_job", None)
     return "已采用通过校核的优化方案。当前模型的分析结果需要重新计算。"
@@ -207,22 +217,27 @@ def run_pending(session, library):
                     raise ValueError("当前模型已变化，请重新提出计算任务。")
                 model = build_draft_model(initial, library)
                 session.set_model_bundle(model.params, model, library)
+                sync_model(initial)
                 job["signature"] = session.model_bundle["signature"]
             with redirect_stdout(log):
                 result = execute_job(job, session)
             if kind in RESULT_KEYS:
                 result["model_signature"] = session.model_bundle["signature"]
                 st.session_state[RESULT_KEYS[kind]] = result
-            st.session_state["workspace_view"] = (
-                "分析" if kind in ("static", "modal") else "优化"
-            )
+            if kind == "ga":
+                st.session_state["last_ga_optimization_log"] = log.getvalue()[-12000:]
+            elif kind == "recommend":
+                st.session_state["last_rl_optimization_log"] = log.getvalue()[-12000:]
+            elif kind in ("discover", "grouped"):
+                session.grouping.optimization_log = (
+                    log.getvalue()[-12000:] if kind == "grouped" else ""
+                )
+            sync_job(job, session.analysis)
             status.update(label=f"{JOB_LABELS[kind]}完成", state="complete")
             return f"{JOB_LABELS[kind]}完成，结果已显示在工作区。"
         except Exception as exc:  # noqa: BLE001 - solver and optimizer failures are shown in the session
             status.update(label=f"{JOB_LABELS[kind]}未完成", state="error")
             return f"{JOB_LABELS[kind]}未完成：{exc}"
-        finally:
-            st.session_state["workspace_job_log"] = log.getvalue()[-12000:]
 
 
 def build_pending(session, library):
@@ -232,8 +247,9 @@ def build_pending(session, library):
     with st.spinner("正在生成模型…"):
         model = build_draft_model(draft, library)
         session.set_model_bundle(model.params, model, library)
+    sync_model(draft)
     st.session_state.pop("design_draft")
-    st.session_state["workspace_view"] = "模型"
+    show_tab(MODEL_TAB)
     return "模型已生成。可以继续用对话运行分析与优化。"
 
 
@@ -262,7 +278,7 @@ def process_message(question, history, context, base, library, session, key):
         elif command in {"取消", "取消任务", "取消草案"}:
             intent = {"action": "cancel"}
         else:
-            intent = request_intent(history, context, key)
+            intent = common_intent(question) or request_intent(history, context, key)
         match intent.get("action"):
             case "draft":
                 source = (
@@ -287,6 +303,7 @@ def process_message(question, history, context, base, library, session, key):
                     st.session_state.get("parameter_revision", 0) + 1
                 )
                 answer = "请核对右侧模型参数，确认后生成模型。"
+                show_tab(MODEL_TAB)
             case "job":
                 kind = intent.get("kind")
                 options = intent.get("options", {})
@@ -309,6 +326,14 @@ def process_message(question, history, context, base, library, session, key):
                     st.session_state.get("parameter_revision", 0) + 1
                 )
                 answer = f"请在右侧确认{JOB_LABELS[kind]}参数。"
+                show_tab(
+                    ANALYSIS_TAB
+                    if kind in ("static", "modal")
+                    else GROUPING_TAB
+                    if kind in ("discover", "grouped")
+                    else MODEL_TAB,
+                    kind if kind in RESULT_KEYS else None,
+                )
                 if "initial_model" in job:
                     answer = "请在右侧确认模型和计算参数。确认后将先建模，再运行计算。"
             case "confirm" if confirmed:
@@ -445,10 +470,6 @@ with chat_col:
     if not key:
         st.warning("未配置 DeepSeek 密钥；参数化建模、分析和优化仍可使用。")
 
-if question or action in ("run_job", "build_model"):
-    model_info = model_summary(session)
-    analysis_info = analysis_summary(session.analysis)
-    optimization_info = optimization_summary(session)
 draft = st.session_state.get("design_draft")
 pending_job = st.session_state.get("design_job")
 
@@ -456,19 +477,20 @@ with work_col:
     pending_parameters(draft, pending_job, catalog)
 
 with st.container(key="results_workspace"):
-    view = st.radio(
-        "工作区",
-        ["模型", "分析", "优化"],
-        key="workspace_view",
-        horizontal=True,
-        label_visibility="collapsed",
-    )
-    if view == "模型":
-        model_view(session, model_info)
-    elif view == "分析":
-        analysis_view(session.analysis, analysis_info)
-    else:
-        optimization_view(session, optimization_info)
+    tab, optimizer = st.session_state.get("workspace_tab_selection", (MODEL_TAB, None))
+    revision = st.session_state.get("workspace_tab_revision", 0)
+    # Alternate slots so the frontend mounts a new tab list on a chat-directed switch.
+    tab_slots = (st.empty(), st.empty())
+    with tab_slots[revision % 2].container():
+        model_tab, analysis_tab, grouping_tab = st.tabs(
+            [MODEL_TAB, ANALYSIS_TAB, GROUPING_TAB], default=tab
+        )
+        with model_tab:
+            render_parametric(session, optimizer)
+        with analysis_tab:
+            render_analysis(session)
+        with grouping_tab:
+            render_grouping(session)
 
 st.chat_input(
     "描述模型、运行分析或优化、查询结果",

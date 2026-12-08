@@ -48,6 +48,18 @@ class DesignChatTest(unittest.TestCase):
         }
         with self.assertRaisesRegex(ValueError, "^没太理解您的意思，请换一种表述$"):
             request_intent([], {}, "test")
+        self.assertEqual(post.call_count, 2)
+
+    @patch("src.app.design_chat.requests.post")
+    def test_retry_recovers_after_unknown_intent(self, post):
+        post.return_value.json.side_effect = [
+            {"choices": [{"finish_reason": "stop", "message": {"content": content}}]}
+            for content in (
+                '{"action":"unknown"}',
+                '{"action":"job","kind":"ga","options":{}}',
+            )
+        ]
+        self.assertEqual(request_intent([], {}, "test")["kind"], "ga")
 
     @patch("src.app.design_chat.api_key", return_value="test")
     @patch("src.app.design_chat.request_intent", return_value={"action": "unknown"})
@@ -236,7 +248,7 @@ class DesignChatTest(unittest.TestCase):
                 "component": "von_mises",
             },
         )
-        self.assertEqual(app.selectbox[0].value, "plate_stress")
+        self.assertEqual(app.radio(key="workspace_chart").value, "plate_stress")
 
         say(
             "算前两阶模态",
@@ -247,9 +259,11 @@ class DesignChatTest(unittest.TestCase):
             len(app.session_state["app_analysis_state"].modal_results.frequencies_hz), 2
         )
         say("看第二阶", {"action": "view", "target": "分析", "mode": 2})
-        self.assertEqual(app.selectbox[0].value, 2)
+        self.assertEqual(app.selectbox(key="workspace_mode").value, 2)
 
         ga = {
+            "n_evaluations": 8,
+            "time_seconds": 0.1,
             "initial_mass": 1000,
             "optimal_mass": 900,
             "mass_reduction_pct": 10,
@@ -278,18 +292,17 @@ class DesignChatTest(unittest.TestCase):
             next(b for b in app.button if b.label == "确认运行").click().run()
             self.assertFalse(app.exception)
             self.assertEqual(run.call_args.kwargs["generations"], 2)
-        self.assertEqual(app.radio(key="workspace_view").value, "优化")
+        self.assertEqual(
+            app.session_state["workspace_tab_selection"], ("参数化模型", "ga")
+        )
         self.assertEqual(
             app.session_state["last_optimization_result"]["optimal_mass"], 900
         )
-        self.assertFalse(app.get("json"))
-        self.assertTrue(any("主梁间距：0.95 m" in item.value for item in app.markdown))
-        self.assertTrue(any("支撑梁：添加" in item.value for item in app.markdown))
-        self.assertTrue(any("框架梁：BOX" in item.value for item in app.markdown))
-        self.assertEqual(app.dataframe[0].value["FEA 通过"].tolist(), ["✓"])
-        app.session_state["last_optimization_result"]["is_feasible"] = False
-        app.run()
-        self.assertEqual(app.dataframe[0].value["FEA 通过"].tolist(), ["✗"])
+        self.assertEqual(app.number_input(key="opt_generations").value, 2)
+        self.assertTrue(
+            any(m.label == "优化后质量" and m.value == "900 kg" for m in app.metric)
+        )
+        self.assertTrue(app.session_state["app_analysis_state"].analysis_done)
 
     @patch("src.app.design_chat.api_key", return_value="test")
     @patch("src.app.design_chat.request_intent")
@@ -321,19 +334,20 @@ class DesignChatTest(unittest.TestCase):
         )
         self.assertGreater(intent.call_args.args[1]["model"]["mass_kg"], 0)
 
-        app.switch_page("pages/01_参数化模型.py").run()
+        app.run()
         self.assertFalse(app.exception)
         self.assertEqual(
             app.session_state["app_model_bundle"]["signature"], bundle["signature"]
         )
-        app.switch_page("pages/02_有限元模型.py").run()
+        self.assertEqual(app.slider(key="L").value, 9.6)
+        self.assertEqual(app.multiselect(key="front_spans").value, [1, 3])
         self.assertFalse(app.exception)
         self.assertEqual(app.session_state["app_model_bundle"]["params"].length, 9.6)
         next(b for b in app.button if "运行分析" in b.label).click().run()
         self.assertFalse(app.exception)
         self.assertTrue(app.session_state["app_analysis_state"].analysis_done)
 
-        app.switch_page("app.py").run()
+        app.run()
         self.assertFalse(app.exception)
         bundle = app.session_state["app_model_bundle"]
         old_model = bundle["model"]
@@ -346,7 +360,6 @@ class DesignChatTest(unittest.TestCase):
         self.assertIsInstance(bundle["section_library"], SectionLibrary)
         self.assertIs(old_model.section_lib, bundle["section_library"])
         self.assertIs(app.session_state["app_analysis_state"], old_analysis)
-        app.radio(key="workspace_view").set_value("分析").run()
         self.assertFalse(app.exception)
         self.assertTrue(any(m.label == "最大位移" for m in app.metric))
 
@@ -355,6 +368,23 @@ class DesignChatTest(unittest.TestCase):
         next(b for b in app.button if b.label == "生成模型").click().run()
         self.assertFalse(app.exception)
         self.assertFalse(app.session_state["app_analysis_state"].analysis_done)
+
+    @patch("src.app.design_chat.api_key", return_value="test")
+    @patch("src.app.design_chat.request_intent")
+    def test_generic_optimization_creates_default_job_without_llm(self, intent, _key):
+        app = AppTest.from_file("app.py", default_timeout=30).run()
+        self.assertEqual(
+            [tab.label for tab in app.tabs[:3]],
+            ["参数化模型", "有限元模型", "截面分组设计"],
+        )
+        app.chat_input[0].set_value("帮我优化结构吧").run()
+        self.assertFalse(app.exception)
+        intent.assert_not_called()
+        job = app.session_state["design_job"]
+        self.assertEqual(
+            (job["kind"], job["settings"]["eval_mode"]), ("ga", "surrogate")
+        )
+        self.assertFalse(app.session_state["app_model_bundle"])
 
 
 if __name__ == "__main__":
