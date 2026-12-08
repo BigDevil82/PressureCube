@@ -55,8 +55,8 @@ def main():
     parser.add_argument(
         "--edge-clearance-mm",
         type=float,
-        default=100,
-        help="Minimum roof/floor longitudinal clearance from outer frames; 0 disables omission",
+        default=150,
+        help="Minimum section-edge clearance to parallel outer frames on every face; 0 disables omission",
     )
     parser.add_argument(
         "--replace-model",

@@ -93,7 +93,7 @@ class AssemblyTests(unittest.TestCase):
             if part["axis"] == 1 and part["face"] in ("top", "bottom"):
                 x = round((part["bounds_mm"][0] + part["bounds_mm"][3]) / 2, 3)
                 self.assertNotIn(x, (325, 3375))
-        self.assertEqual(len(plan["omitted_stocks"]), 4)
+        self.assertEqual(len(plan["omitted_stocks"]), 7)
 
     def test_namespace_updates_all_joint_and_tool_references(self):
         plan = copy.deepcopy(self.plans["A"])

@@ -103,36 +103,39 @@ def _omit_edge_supports(stocks, width):
 
 
 def near_edge_members(parts, width_mm, minimum_mm):
-    """Find roof/floor longitudinals by section-edge clearance to outer frames."""
+    """Find close parallel members on every face, including shared corner frames."""
     if minimum_mm < 0:
         raise ValueError("Edge clearance must be nonnegative")
     if minimum_mm == 0:
         return []
-    frames = [
-        p
-        for p in parts
-        if p["beam_type"] == "FRAME"
-        and p["axis"] == 1
-        and p["face"] in ("top", "bottom")
-        and (abs(p["bounds_mm"][0]) < TOL or abs(p["bounds_mm"][3] - width_mm) < TOL)
-    ]
+    frames = [p for p in parts if p["beam_type"] == "FRAME"]
+    low = [min(p["bounds_mm"][j] for p in parts) for j in range(3)]
+    high = [max(p["bounds_mm"][j + 3] for p in parts) for j in range(3)]
+    low[0], high[0] = 0, width_mm
     omitted = []
     for part in parts:
-        if (
-            part["beam_type"] == "FRAME"
-            or part["axis"] != 1
-            or part["face"] not in ("top", "bottom")
-        ):
+        if part["beam_type"] == "FRAME":
             continue
+        axis = part["axis"]
+        normal = FACE_NORMALS[part["face"]]
+        n = next(j for j in range(3) if normal[j])
+        lateral = next(j for j in range(3) if j not in (axis, n))
+        face_edge = n + (3 if normal[n] > 0 else 0)
         b = part["bounds_mm"]
         candidates = []
         for frame in frames:
             f = frame["bounds_mm"]
+            # A corner column belongs to two faces even though its tag names one.
             if (
-                frame["face"] == part["face"]
-                and min(b[4], f[4]) - max(b[1], f[1]) > TOL
+                frame["axis"] == axis
+                and abs(f[face_edge] - b[face_edge]) < TOL
+                and (
+                    abs(f[lateral] - low[lateral]) < TOL
+                    or abs(f[lateral + 3] - high[lateral]) < TOL
+                )
+                and min(b[axis + 3], f[axis + 3]) - max(b[axis], f[axis]) > TOL
             ):
-                gap = max(b[0] - f[3], f[0] - b[3])
+                gap = max(b[lateral] - f[lateral + 3], f[lateral] - b[lateral + 3])
                 candidates.append((gap, frame["id"]))
         if candidates:
             gap, frame_id = min(candidates)
@@ -165,6 +168,8 @@ def _omit_close_edge_stocks(stocks, width, minimum):
             source_ids=s["source_ids"],
             section_name=s["section_name"],
             nominal_x_mm=float(s["start"][0]),
+            face=s["face"],
+            axis="xyz"[s["axis"]],
             clear_gap_mm=close[i]["clear_gap_mm"],
             threshold_mm=minimum,
             reason="section_edge_clearance_below_threshold",

@@ -33,7 +33,7 @@ class ProductionConfig:
     boolean_cuts: bool = False
     joint_policy: str = "envelope"
     omit_edge_supports: bool = False
-    edge_clearance_mm: float = 100.0
+    edge_clearance_mm: float = 150.0
 
 
 def _stock_members(model, config):
