@@ -13,9 +13,13 @@ sys.path.insert(0, str(ROOT))
 
 from scripts.export_geometry import build_default_engineering_model
 from scripts.webcad import load_env
-from scripts.webcad_cases import build_case
+from scripts.webcad_cases import CASES, build_case
 from src.integrations.webcad import WebCADClient, WebCADConfig
-from src.integrations.webcad.production import ProductionConfig, build_production_plan
+from src.integrations.webcad.production import (
+    ProductionConfig,
+    build_production_plan,
+    namespace_plan,
+)
 from src.integrations.webcad.production_export import (
     clear_known_tests,
     export_production_plan,
@@ -35,6 +39,18 @@ def main():
     parser.add_argument("--gap-mm", type=float, default=0)
     parser.add_argument("--end-ring-threshold-mm", type=float, default=500)
     parser.add_argument("--boolean-cuts", action="store_true")
+    parser.add_argument("--joint-policy", choices=["web", "envelope"], default="web")
+    parser.add_argument("--omit-edge-supports", action="store_true")
+    parser.add_argument(
+        "--replace-model",
+        action="store_true",
+        help="Remove physical nodes in the explicit target editor before creation",
+    )
+    parser.add_argument(
+        "--local-audit",
+        action="store_true",
+        help="Verify exact prism/cutter BREP offline before any remote edits",
+    )
     parser.add_argument(
         "--output-dir", type=Path, default=ROOT / "results/webcad/production"
     )
@@ -60,6 +76,11 @@ def main():
                 gap_mm=args.gap_mm,
                 end_ring_threshold_mm=args.end_ring_threshold_mm,
                 boolean_cuts=args.boolean_cuts,
+                joint_policy=args.joint_policy,
+                omit_edge_supports=bool(
+                    args.omit_edge_supports
+                    or (args.case and CASES[args.case].get("omit_edge_supports", False))
+                ),
             ),
         )
     )
@@ -67,25 +88,25 @@ def main():
         plan["case"] = args.case
         plan["layout_parameters"] = asdict(model.params)
         prefix = f"case-{args.case.lower()}-{uuid4().hex[:12]}-"
-        ids = {p["id"]: prefix + p["id"] for p in plan["parts"]}
-        for part in plan["parts"]:
-            part["id"] = ids[part["id"]]
-            if "cut_ids_a" in part:
-                part["cut_ids_a"] = [ids[key] for key in part["cut_ids_a"]]
-        for stock in plan["stocks"]:
-            stock["part_ids"] = [ids[key] for key in stock["part_ids"]]
-            for joint in stock["joints"]:
-                joint["host_id"] = ids[joint["host_id"]]
-        for change in plan["frame_contact_adjustments"]:
-            for key in ("part_id", "frame_id"):
-                change[key] = ids[change[key]]
+        namespace_plan(plan, prefix)
     write_production_files(plan, args.output_dir)
     print(json.dumps(plan["summary"], ensure_ascii=False, indent=2), flush=True)
+    if args.local_audit:
+        from src.integrations.webcad.assembly_geometry import audit_local_assembly
+        from src.integrations.webcad.exporter import write_json
+
+        if plan["config"].get("joint_policy") != "web":
+            parser.error("--local-audit currently requires the web joint policy")
+        audit = audit_local_assembly(plan, on_progress=lambda s: print(s, flush=True))
+        write_json(args.output_dir / "local_audit.json", audit)
+        print(json.dumps(audit, ensure_ascii=False), flush=True)
     if not args.confirm_create:
         print("Offline plan only; no platform changes")
         return
     if not args.document_id or not args.ca_bundle:
         parser.error("Creation requires --document-id and --ca-bundle")
+    if args.replace_model and (args.output_dir / "replacement.json").exists():
+        parser.error("Replacement already attempted; inspect the existing journal")
     load_env(ROOT / ".env.local")
     os.environ.setdefault("WEBCAD_BASE_URL", "https://124.223.165.124:4006")
     config = WebCADConfig.from_env()
@@ -93,6 +114,10 @@ def main():
     config.timeout = 600
     client = WebCADClient(config)
     try:
+        if args.replace_model:
+            replace_model(
+                client, args.document_id, args.output_dir / "replacement.json"
+            )
         if args.clear_test_record:
             clear_known_tests(
                 client,
@@ -125,11 +150,56 @@ def main():
             flush=True,
         )
         print(
-            f"Verified {result['audit']['verified_parts']} single-solid parts; no envelope overlaps",
+            f"Verified {result['audit']['verified_parts']} single-solid parts; no steel overlaps",
             flush=True,
         )
     finally:
         client.close()
+
+
+def replace_model(client, document_id, path):
+    """Replace only physical nodes of the explicitly selected disposable model."""
+    from src.integrations.webcad.exporter import write_json
+    from src.integrations.webcad.production_export import saved_nodes
+
+    if path.exists():
+        raise ValueError("Replacement already attempted; inspect the existing journal")
+    client.authenticate()
+    sessions = [s for s in client.sessions() if s.get("documentId") == document_id]
+    if len(sessions) != 1:
+        raise ValueError("Open exactly one editor for the requested target document")
+    client.config.session_id = sessions[0]["id"]
+    before = client.call_tool("cad.document.save")
+    nodes = saved_nodes(before)
+    auxiliary = {
+        k
+        for k, n in nodes.items()
+        if n["classKey"] in ("FacadeBoxNode", "ClippingBoxNode")
+    }
+    targets = set(nodes) - auxiliary
+    write_json(path.parent / "before_replacement.json", before)
+    record = dict(
+        target=sessions[0],
+        target_ids=sorted(targets),
+        preserved_auxiliary_ids=sorted(auxiliary),
+        deleted=[],
+        status="deleting",
+    )
+    write_json(path, record)
+    for node_id in sorted(targets):
+        client.call_tool("cad.node.delete", {"nodeId": node_id})
+        record["deleted"].append(node_id)
+        write_json(path, record)
+    after = client.call_tool("cad.document.save")
+    remaining = set(saved_nodes(after))
+    if remaining != auxiliary:
+        raise ValueError("Replacement deletion verification failed; do not create")
+    record.update(status="cleared", after_document=after)
+    write_json(path, record)
+    print(
+        f"Removed {len(targets)} old physical nodes; kept {len(auxiliary)} auxiliaries",
+        flush=True,
+    )
 
 
 if __name__ == "__main__":

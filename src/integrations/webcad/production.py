@@ -31,6 +31,8 @@ class ProductionConfig:
     use_box_reference_radius: bool = True
     end_ring_threshold_mm: float = 500.0
     boolean_cuts: bool = False
+    joint_policy: str = "envelope"
+    omit_edge_supports: bool = False
 
 
 def _stock_members(model, config):
@@ -357,18 +359,26 @@ def _restore_frame_contacts(parts, stock_records):
             continue
         axis = members[0]["axis"]
         for end, index in [("start", axis), ("end", axis + 3)]:
-            part = min(members, key=lambda p: p["bounds_mm"][index]) if end == "start" else max(
-                members, key=lambda p: p["bounds_mm"][index]
+            part = (
+                min(members, key=lambda p: p["bounds_mm"][index])
+                if end == "start"
+                else max(members, key=lambda p: p["bounds_mm"][index])
             )
             nominal = stock[f"original_{end}_mm"][axis]
             bounds = part["bounds_mm"]
             candidates = []
             for frame in frames:
                 f = frame["bounds_mm"]
-                if frame["axis"] == axis or not f[axis] - TOL <= nominal <= f[axis + 3] + TOL:
+                if (
+                    frame["axis"] == axis
+                    or not f[axis] - TOL <= nominal <= f[axis + 3] + TOL
+                ):
                     continue
-                if not all(min(bounds[j+3], f[j+3])-max(bounds[j], f[j]) > TOL
-                           for j in range(3) if j != axis):
+                if not all(
+                    min(bounds[j + 3], f[j + 3]) - max(bounds[j], f[j]) > TOL
+                    for j in range(3)
+                    if j != axis
+                ):
                     continue
                 target = f[axis + 3] if end == "start" else f[axis]
                 if part["start_mm"][axis] - TOL <= target <= part["end_mm"][axis] + TOL:
@@ -380,9 +390,17 @@ def _restore_frame_contacts(parts, stock_records):
             if not candidates:
                 continue
             target, frame_id = max(candidates) if end == "start" else min(candidates)
-            changes.append(dict(part_id=part["id"], frame_id=frame_id, end=end,
-                                axis="xyz"[axis], face=part["face"],
-                                before_mm=bounds[index], after_mm=target))
+            changes.append(
+                dict(
+                    part_id=part["id"],
+                    frame_id=frame_id,
+                    end=end,
+                    axis="xyz"[axis],
+                    face=part["face"],
+                    before_mm=bounds[index],
+                    after_mm=target,
+                )
+            )
             part[f"{end}_mm"][axis] = target
             bounds[index] = target
             part["length_mm"] = part["end_mm"][axis] - part["start_mm"][axis]
@@ -462,6 +480,12 @@ def _verify_layout(model, stocks, stock_records, parts, omitted, boolean_cuts):
 
 def build_production_plan(model, config: ProductionConfig | None = None):
     config = config or ProductionConfig()
+    if config.joint_policy == "web":
+        from src.integrations.webcad.assembly import build_assembly_plan
+
+        return build_assembly_plan(model, config)
+    if config.joint_policy != "envelope":
+        raise ValueError("Unknown joint policy")
     if config.gap_mm < 0:
         raise ValueError("gap_mm must be nonnegative")
     if config.boolean_cuts and config.gap_mm:
@@ -518,15 +542,41 @@ def build_production_plan(model, config: ProductionConfig | None = None):
 
 def production_request(plan, batch_size=100):
     nodes = []
-    for part in plan["parts"]:
+    tool_ids = {p["id"] for p in plan.get("cutting_tools", [])}
+    for part in [*plan["parts"], *plan.get("cutting_tools", [])]:
         params = prism_params(part)
         params["id"] = part["id"]
         if part.get("cut_ids_a"):
             params["cutIdsA"] = part["cut_ids_a"]
+        if part["id"] in tool_ids:
+            params.update(visible=False, isLock=True)
         nodes.append({"type": "engine.prism", "params": params})
     return {
         "nodeList": nodes,
         "components": [],
         "batchSize": batch_size,
-        "skipCutRelations": not plan.get("config", {}).get("boolean_cuts", False),
+        "skipCutRelations": not (
+            plan.get("config", {}).get("boolean_cuts", False)
+            or plan.get("config", {}).get("joint_policy") == "web"
+        ),
     }
+
+
+def namespace_plan(plan, prefix):
+    """Apply one namespace to members, machining tools and every reference."""
+    nodes = [*plan["parts"], *plan.get("cutting_tools", [])]
+    ids = {p["id"]: prefix + p["id"] for p in nodes}
+    for node in nodes:
+        node["id"] = ids[node["id"]]
+        if "cut_ids_a" in node:
+            node["cut_ids_a"] = [ids[key] for key in node["cut_ids_a"]]
+    for stock in plan["stocks"]:
+        stock["part_ids"] = [ids[key] for key in stock["part_ids"]]
+        for joint in stock["joints"]:
+            joint["host_id"] = ids[joint["host_id"]]
+    for connection in plan.get("connections", []):
+        for key in ("member_id", "host_id"):
+            connection[key] = ids[connection[key]]
+    for change in plan["frame_contact_adjustments"]:
+        for key in ("part_id", "frame_id"):
+            change[key] = ids[change[key]]

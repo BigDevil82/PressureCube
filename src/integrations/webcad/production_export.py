@@ -14,12 +14,45 @@ from src.integrations.webcad.exporter import write_json
 from src.integrations.webcad.production import overlap_pairs, production_request
 
 
+AUXILIARY_CLASSES = {"FacadeBoxNode", "ClippingBoxNode"}
+IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+
+
 def saved_nodes(document):
     return {
         n["properties"]["id"]: n
         for n in document["properties"]["nodes"]
         if n["classKey"] != "FolderNode"
     }
+
+
+def _auxiliary_nodes(document):
+    return {
+        key: node
+        for key, node in saved_nodes(document).items()
+        if node["classKey"] in AUXILIARY_CLASSES
+    }
+
+
+def _audit_targets(plan, document):
+    """Retained cutters are export targets, but never physical steel members."""
+    nodes = saved_nodes(document)
+    targets = [*plan["parts"], *plan.get("cutting_tools", [])]
+    expected = {p["id"] for p in targets}
+    actual = set(nodes) - set(_auxiliary_nodes(document))
+    if len(expected) != len(targets) or actual != expected:
+        raise WebCADError("Saved document IDs differ from the production plan")
+    tool_ids = {p["id"] for p in plan.get("cutting_tools", [])}
+    for key in expected:
+        node = nodes[key]
+        if node["classKey"] != "PrismNode":
+            raise WebCADError(f"{key}: unexpected production node class")
+        props = node["properties"]
+        if props["transform"]["properties"]["array"] != IDENTITY:
+            raise WebCADError("Production prisms must use identity transforms")
+        if key in tool_ids and props.get("visible") is not False:
+            raise WebCADError(f"{key}: cutting tools must remain hidden")
+    return nodes
 
 
 def write_production_files(plan, directory):
@@ -58,13 +91,12 @@ def write_production_files(plan, directory):
 
 
 def audit_production_document(plan, document):
+    nodes = _audit_targets(plan, document)
     import gmsh
 
-    nodes = saved_nodes(document)
-    if set(nodes) != {p["id"] for p in plan["parts"]}:
-        raise WebCADError("Saved document IDs differ from the production plan")
     registry = {r["key"]: r for r in document["properties"].get("shapeRegistry", [])}
-    boolean_cuts = plan.get("config", {}).get("boolean_cuts", False)
+    web = plan.get("config", {}).get("joint_policy") == "web"
+    boolean_cuts = plan.get("config", {}).get("boolean_cuts", False) or web
     metrics = []
     gmsh.initialize()
     gmsh.option.setNumber("General.Terminal", 0)
@@ -73,12 +105,7 @@ def audit_production_document(plan, document):
             path = Path(temporary) / "part.brep"
             for part in plan["parts"]:
                 node = nodes[part["id"]]
-                if node["classKey"] != "PrismNode":
-                    raise WebCADError("Unexpected production node class")
                 props = node["properties"]
-                matrix = props["transform"]["properties"]["array"]
-                if matrix != [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]:
-                    raise WebCADError("Production prisms must use identity transforms")
                 path.write_text(
                     registry[props["shapeVis"]["$shapeRef"]]["brep"], encoding="utf-8"
                 )
@@ -118,23 +145,60 @@ def audit_production_document(plan, document):
                 )
     finally:
         gmsh.finalize()
-    overlaps = overlap_pairs(metrics, tolerance=0.004)
+    overlaps = overlap_pairs(metrics, tolerance=0 if web else 0.004)
     if boolean_cuts:
         overlaps = _boolean_intersections(overlaps, nodes, registry)
     if overlaps:
         raise WebCADError(f"Saved BREP envelopes overlap: {overlaps[:3]}")
-    return {
+    result = {
         "verified_parts": len(metrics),
+        "verified_cutting_tools": len(plan.get("cutting_tools", [])),
         "overlap_pairs": 0,
         "all_single_solids": True,
         "max_bounds_error_mm": max(
             abs(a - b)
             for p, m in zip(plan["parts"], metrics)
             for a, b in zip(p["bounds_mm"], m["bounds_mm"])
-        ),
+        )
+        if metrics
+        else 0,
         "volume_mm3": sum(m["volume_mm3"] for m in metrics),
         "parts": metrics,
     }
+    if web and plan.get("door_clearance"):
+        result["door_clearance"] = _audit_door_clearance(plan, metrics)
+    return result
+
+
+def _audit_door_clearance(plan, metrics):
+    door = plan["door_clearance"]
+    actual = {p["id"]: p["bounds_mm"] for p in metrics}
+    # Assembly door metadata refers to the extension's front (minimum-y) face.
+    columns = [p for p in plan["parts"] if p["axis"] == 2]
+    front = min(p["bounds_mm"][1] for p in columns)
+    faces = []
+    for name, index in (("left", 3), ("right", 0)):
+        planned = door[f"{name}_clear_face_mm"]
+        jambs = [
+            p
+            for p in columns
+            if abs(p["bounds_mm"][1] - front) <= 0.002
+            and abs(p["bounds_mm"][index] - planned) <= 0.002
+        ]
+        if not jambs:
+            raise WebCADError(f"Door {name} jamb is missing from the production plan")
+        values = [actual[p["id"]][index] for p in jambs]
+        if any(abs(v - planned) > 0.002 for v in values):
+            raise WebCADError(
+                f"Actual door {name} jamb differs from its planned clear face"
+            )
+        faces.append(max(values) if name == "left" else min(values))
+    width = faces[1] - faces[0]
+    if width < door["clear_width_mm"] - 0.002:
+        raise WebCADError("Actual door clearance is narrower than planned")
+    return dict(
+        left_clear_face_mm=faces[0], right_clear_face_mm=faces[1], clear_width_mm=width
+    )
 
 
 def _boolean_intersections(pairs, nodes, registry):
@@ -165,6 +229,31 @@ def _boolean_intersections(pairs, nodes, registry):
     return overlaps
 
 
+def _audit_web_samples(plan, solids, occ):
+    """Every planned web patch must lie on both actual member bodies."""
+    checks, maximum = 0, 0.0
+    for joint in plan.get("connections", []):
+        if joint.get("mode", "web") != "web":
+            continue
+        points = joint["sample_points_mm"]
+        if len(points) != 5:
+            raise WebCADError("Web joints require five planned face samples")
+        for point in points:
+            tag = occ.addPoint(*point)
+            try:
+                for key in (joint["member_id"], joint["host_id"]):
+                    distance, *_ = occ.getDistance(0, tag, *solids[key])
+                    if not np.isfinite(distance) or not 0 <= distance <= 0.002:
+                        raise WebCADError(
+                            f"{key}: planned web sample is not on the actual body ({distance} mm)"
+                        )
+                    maximum = max(maximum, distance)
+                    checks += 1
+            finally:
+                occ.remove([(0, tag)])
+    return dict(checked_body_samples=checks, max_distance_mm=maximum)
+
+
 def audit_contacts(plan, document):
     """Verify actual solid-to-solid contact, not merely touching bounding boxes."""
     import gmsh
@@ -178,6 +267,7 @@ def audit_contacts(plan, document):
     gmsh.initialize()
     gmsh.option.setNumber("General.Terminal", 0)
     checks = 0
+    samples = None
     try:
         with tempfile.TemporaryDirectory(prefix="webcad-contacts-") as temporary:
             path = Path(temporary) / "part.brep"
@@ -185,9 +275,16 @@ def audit_contacts(plan, document):
             for part in parts:
                 ref = nodes[part["id"]]["properties"]["shapeVis"]["$shapeRef"]
                 path.write_text(registry[ref]["brep"], encoding="utf-8")
-                solids[part["id"]] = next(
+                bodies = [
                     e for e in gmsh.model.occ.importShapes(str(path)) if e[0] == 3
-                )
+                ]
+                if len(bodies) != 1:
+                    raise WebCADError(
+                        f"{part['id']}: expected one connected solid, got {len(bodies)}"
+                    )
+                solids[part["id"]] = bodies[0]
+            if plan.get("config", {}).get("joint_policy") == "web":
+                samples = _audit_web_samples(plan, solids, gmsh.model.occ)
             for i, part in enumerate(parts):
                 depth = np.minimum(high[i], high[i + 1 :]) - np.maximum(
                     low[i], low[i + 1 :]
@@ -225,6 +322,8 @@ def audit_contacts(plan, document):
         "connected_components": sorted(components, reverse=True),
         "isolated_parts": [key for key, value in neighbors.items() if not value],
     }
+    if samples is not None:
+        result["web_samples"] = samples
     if plan["config"]["gap_mm"] == 0 and len(components) != 1:
         raise WebCADError(f"Production assembly is disconnected: {result}")
     return result
@@ -285,10 +384,17 @@ def export_production_plan(
         # The batch pipeline handles params.id; prism's live createSchema omits it.
         validator.validate({k: v for k, v in node["params"].items() if k != "id"})
     before = client.call_tool("cad.document.save")
-    if saved_nodes(before):
-        raise WebCADError("Production import requires an empty actual saved document")
+    auxiliaries = _auxiliary_nodes(before)
+    if set(saved_nodes(before)) != set(auxiliaries):
+        raise WebCADError(
+            "Production import allows only existing facade/clipping auxiliaries"
+        )
+    expected = {p["id"] for p in [*plan["parts"], *plan.get("cutting_tools", [])]}
+    if expected & set(auxiliaries):
+        raise WebCADError("Production IDs conflict with existing auxiliary nodes")
     record = {
         "status": "in_flight",
+        "manufacturing_accepted": False,
         "target": target,
         "request": request,
         "schema": schema,
@@ -305,7 +411,6 @@ def export_production_plan(
         record["status"] = "returned"
         write_json(path, record)
         result = record["response"]
-        expected = {p["id"] for p in plan["parts"]}
         if (
             result.get("successCount") != len(expected)
             or result.get("failureCount") != 0
@@ -320,6 +425,10 @@ def export_production_plan(
         record["document"] = client.call_tool("cad.document.save")
         record["status"] = "saved"
         write_json(path, record)
+        if _auxiliary_nodes(record["document"]) != auxiliaries:
+            raise WebCADError(
+                "Existing facade/clipping auxiliary nodes were not preserved"
+            )
         record["audit"] = audit_production_document(plan, record["document"])
         record["contacts"] = audit_contacts(plan, record["document"])
         record["total_seconds"] = perf_counter() - start
@@ -327,8 +436,10 @@ def export_production_plan(
             "hasBackendSave"
         )
         record["status"] = "verified"
+        record["manufacturing_accepted"] = True
         write_json(path, record)
     except Exception as exc:
+        record["manufacturing_accepted"] = False
         record["last_stage"] = record["status"]
         record["status"] = "interrupted"
         record["error"] = str(exc)

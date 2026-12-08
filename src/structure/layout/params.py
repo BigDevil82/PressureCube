@@ -18,7 +18,7 @@ class DoorParameters:
     """门洞参数（工程版布局使用）"""
 
     active: bool = True
-    width: float = 0.91
+    width: float = 0.91  # Nominal layout width, not finished clear passage.
     height: float = 2.21
     bottom_offset: float = 0.3
     face: str = "left"
@@ -94,11 +94,6 @@ class EngineeringLayoutParameters(BaseLayoutParameters):
     door: DoorParameters = field(default_factory=DoorParameters)
     add_window_gap_supports: bool = True
     layout_strategy: Literal["engineering"] = field(init=False, default="engineering")
-
-    def __post_init__(self):
-        super().__post_init__()
-
-        self.door.width = self.width / 2 - self.main_beam_spacing
 
 
 LayoutParameters = ResearchLayoutParameters | EngineeringLayoutParameters

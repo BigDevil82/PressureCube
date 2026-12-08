@@ -35,6 +35,7 @@ CASES = {
         back=[2, 5, 8],
         right=[1, 2],
         sections=[3, 10, 9, 16],
+        omit_edge_supports=True,
     ),
 }
 

@@ -102,17 +102,17 @@ class ProductionTests(unittest.TestCase):
 
     def test_full_model_bounds_source_coverage_and_explicit_ring_omission(self):
         plan = self.plan
-        self.assertEqual(plan["summary"]["source_segments"], 906)
+        self.assertEqual(plan["summary"]["source_segments"], 934)
         self.assertEqual(plan["summary"]["merged_stocks"], 122)
         self.assertEqual(plan["summary"]["parts"], 408)
-        self.assertEqual(plan["summary"]["omitted_source_segments"], 34)
+        self.assertEqual(plan["summary"]["omitted_source_segments"], 36)
         self.assertEqual(plan["summary"]["omitted_stocks"], 4)
         self.assertEqual(plan["summary"]["fully_consumed_stocks"], 0)
         self.assertEqual(plan["summary"]["bounds_mm"], [0, -1100, 0, 3700, 8500, 3300])
         ids = [i for s in plan["stocks"] for i in s["source_ids"]]
         omitted = [i for s in plan["omitted_stocks"] for i in s["source_ids"]]
-        self.assertEqual(len(set(ids)), 872)
-        self.assertEqual(len(ids), 872)
+        self.assertEqual(len(set(ids)), 898)
+        self.assertEqual(len(ids), 898)
         self.assertFalse(set(ids) & set(omitted))
         self.assertEqual(
             set(ids) | set(omitted),

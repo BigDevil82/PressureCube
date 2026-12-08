@@ -65,6 +65,7 @@ class EngineeringLayoutEngine:
         self.front_back_window_side_y: set[float] = set()
         self.right_window_side_x: set[float] = set()
         self.ext_left_door_side_x: set[float] = set()
+        self.door_only_x_locs: set[float] = set()
         self.window_anchor_zs: set[float] = set()
         self.window_expanded_brace_zs: set[float] = set()
         self.window_vertical_ranges: list[tuple[float, float]] = []
@@ -340,6 +341,9 @@ class EngineeringLayoutEngine:
         if x1 <= x0 or z1 <= z0:
             return
 
+        # Merge numerical roundoff only; never snap the door to the roof spacing.
+        x0 = next((x for x in self.grids_x if math.isclose(x, x0, rel_tol=0.0, abs_tol=1e-9)), x0)
+        self.door_only_x_locs.update({x0, x1} - self.grids_x)
         self.grids_x.update({x0, x1})
         self.grids_z.update({z0, z1})
         self.ext_left_door_side_x.update({x0, x1})
@@ -348,9 +352,6 @@ class EngineeringLayoutEngine:
 
     def _is_secondary_x(self, x: float, tol: float = 1e-4) -> bool:
         return any(math.isclose(x, value, abs_tol=tol) for value in self.secondary_x_locs)
-
-    def _is_secondary_z(self, z: float, tol: float = 1e-4) -> bool:
-        return any(math.isclose(z, value, abs_tol=tol) for value in self.secondary_z_locs)
 
     def _is_brace_x(self, x: float, tol: float = 1e-4) -> bool:
         return any(math.isclose(x, value, abs_tol=tol) for value in self.brace_x_locs)
@@ -373,8 +374,9 @@ class EngineeringLayoutEngine:
     def _is_ext_left_face(self, y: float, tol: float = 1e-4) -> bool:
         return self.p.extension.active and math.isclose(y, -self.p.extension.length, abs_tol=tol)
 
-    def _is_ext_door_side_x(self, x: float, tol: float = 1e-4) -> bool:
-        return any(math.isclose(x, value, abs_tol=tol) for value in self.ext_left_door_side_x)
+    def _is_ext_door_side_x(self, x: float) -> bool:
+        # Nearby roof lines are not additional jambs.
+        return x in self.ext_left_door_side_x
 
     def _is_main_left_overlap_face(self, x: float, y: float, tol: float = 1e-4) -> bool:
         return self.p.extension.active and math.isclose(y, 0.0, abs_tol=tol) and x < self.p.extension.offset_x - tol
@@ -411,6 +413,12 @@ class EngineeringLayoutEngine:
 
         if is_frame_edge:
             return BeamType.FRAME, face_name, False
+
+        # Jamb coordinates split the mesh, but only carry columns on the door face.
+        if x in self.door_only_x_locs and (
+            axis == "y" or (axis == "z" and not self._is_ext_left_face(y))
+        ):
+            return None, "", False
 
         # A shared meshing grid must not turn a side-window support into a ring.
         if (
@@ -458,13 +466,10 @@ class EngineeringLayoutEngine:
                     proposed_type = BeamType.BRACE if self._is_brace_z(z) else BeamType.SECONDARY
 
         elif axis == "z":
+            # Column sections follow the wall role, not horizontal grid levels.
             if math.isclose(x, self.p.width, abs_tol=1e-4) or math.isclose(x, 0.0, abs_tol=1e-4):
                 if self._is_window_side_y(x, y):
                     proposed_type = BeamType.FRAME
-                elif self._is_secondary_z(z):
-                    proposed_type = BeamType.SECONDARY
-                elif self._is_brace_z(z):
-                    proposed_type = BeamType.BRACE
                 else:
                     proposed_type = BeamType.MAIN
             elif self._is_ext_left_face(y):
