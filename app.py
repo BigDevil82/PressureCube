@@ -57,18 +57,26 @@ st.set_page_config(layout="wide", page_title="增压舱设计工作台")
 st.markdown(
     """
 <style>
-.block-container { padding-top: 2rem; padding-bottom: 2rem; }
-[data-testid="stMetricValue"] { font-size: 1.35rem; }
+.block-container { padding-top: 1.5rem; padding-bottom: 1.5rem; }
+[data-testid="stMetricValue"] { font-size: 1.25rem; }
+[data-testid="stMetricLabel"] p { font-size: 0.85rem; }
 [data-testid="stChatMessage"] { overflow-wrap: anywhere; }
 [data-testid="stChatInput"] > div:has([data-testid="stChatInputTextArea"]) {
     max-height: none !important;
     align-items: stretch;
 }
-[data-testid="stChatInputTextArea"] { min-height: 84px !important; }
-[data-testid="stBottomBlockContainer"] { padding-top: 0.45rem; padding-bottom: 0.8rem; }
+[data-testid="stChatInputTextArea"] { min-height: 76px !important; }
+[data-testid="stBottomBlockContainer"] { padding-top: 0.45rem; padding-bottom: 0.75rem; }
 .st-key-chat_header h3, .st-key-parameter_header h3 { padding-block: 0; }
 .st-key-parameter_fields [data-testid="stHorizontalBlock"] { flex-wrap: nowrap; }
 .st-key-parameter_fields [data-testid="stColumn"] { min-width: 0 !important; }
+.st-key-results_workspace h3 { padding-top: 0.25rem; padding-bottom: 0.25rem; }
+.st-key-embedded_model_controls hr,
+.st-key-embedded_analysis_controls hr,
+.st-key-embedded_grouping_controls hr { margin: 0.5rem 0; }
+.st-key-embedded_model_controls p strong,
+.st-key-embedded_analysis_controls p strong,
+.st-key-embedded_grouping_controls p strong { font-size: 0.9rem; }
 </style>
 """,
     unsafe_allow_html=True,
@@ -88,8 +96,8 @@ def read_edits(kind):
     }
 
 
-PANEL_HEIGHT = 480
-HEADER_HEIGHT = 44
+PANEL_HEIGHT = 420
+HEADER_HEIGHT = 42
 WINDOW_HELP = "窗跨从 1 开始，多个跨号用顿号分隔，例如 2、4。"
 
 
@@ -132,7 +140,11 @@ def pending_parameters(draft, job, catalog):
         st.subheader(title, width="content")
     with st.container(key="parameter_panel", height=PANEL_HEIGHT, border=True):
         if not (draft or job):
-            st.caption("当前没有待确认的参数。")
+            st.markdown("**暂无待确认参数**")
+            st.caption(
+                "在左侧对话中提出建模、分析或优化需求后，待确认的参数会显示在这里供核对与修改。"
+            )
+            st.caption("也可以直接在下方三个页签中手动调整参数并运行。")
             return
         with st.form("pending_parameters", border=False, enter_to_submit=False):
             with st.container(

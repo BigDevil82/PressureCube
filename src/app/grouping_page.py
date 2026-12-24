@@ -14,24 +14,31 @@ from src.structure.enums import BeamType
 
 
 def render_grouping(session):
-    st.header("截面分组设计与优化")
+    st.subheader("截面分组设计与优化")
 
     if not session.has_model():
         st.info("请先生成参数化模型。")
         return
 
-    controls, content = st.columns([1, 3], gap="large")
-    with controls, st.container(border=True, key="embedded_grouping_controls"):
-        st.subheader("分析设置")
-        pressure_kpa = st.number_input(
+    params, model = session.params, session.model
+    with st.container(border=True, key="embedded_grouping_controls"):
+        c_dim, c_mass, c_spacing, c_brace, c_press = st.columns(
+            [1.4, 1.0, 0.9, 0.8, 1.1], gap="medium", vertical_alignment="bottom"
+        )
+        c_dim.metric(
+            "舱体尺寸", f"{params.length:.1f} × {params.width:.1f} × {params.height:.1f} m"
+        )
+        c_mass.metric("当前质量", f"{model.calculate_mass_kg():.1f} kg")
+        c_spacing.metric("主梁间距", f"{params.main_beam_spacing:.2f} m")
+        c_brace.metric("支撑梁", "添加" if params.add_support_beam else "不添加")
+        pressure_kpa = c_press.number_input(
             "设计内压 (kPa)",
             min_value=0.0,
             value=float(session.analysis.pressure_pa) / 1000.0,
             step=1.0,
             key="group_pressure_kpa",
         )
-    with content:
-        render_grouping_workflow(session, pressure_kpa)
+    render_grouping_workflow(session, pressure_kpa)
 
 
 def render_grouping_workflow(session, pressure_kpa):
@@ -92,177 +99,168 @@ def render_grouping_workflow(session, pressure_kpa):
             rows.append({"拓扑参数": labels.get(key, key), "最终取值": value})
         return rows
 
-    st.subheader("当前参数化模型")
-    summary_cols = st.columns(4)
-    summary_cols[0].metric(
-        "舱体尺寸", f"{params.length:.1f} × {params.width:.1f} × {params.height:.1f} m"
-    )
-    summary_cols[1].metric("当前质量", f"{model.calculate_mass_kg():.1f} kg")
-    summary_cols[2].metric("主梁间距", f"{params.main_beam_spacing:.2f} m")
-    summary_cols[3].metric("支撑梁", "添加" if params.add_support_beam else "不添加")
-
-    st.divider()
-    st.subheader("1. 离线分组规则发现")
-    st.caption(
-        "随机生成若干代表性拓扑，分别完成强度和位移分析，再根据受力响应、空间位置及对称关系发现稳定分组规则。"
-    )
-
-    with st.expander("规则发现参数", expanded=grouping.ruleset is None):
-        group_cols = st.columns(4)
-        group_counts = [
-            col.slider(label, 1, 3, default, key=key)
-            for col, label, default, key in zip(
-                group_cols,
-                ("框架梁组数", "主梁组数", "次梁组数", "支撑梁组数"),
-                (1, 2, 2, 2),
-                GROUP_COUNTS,
-            )
-        ]
-
-        sample_cols = st.columns(3)
-        n_samples = sample_cols[0].number_input(
-            "代表模型数量", 2, 50, 24, 1, key="group_samples"
-        )
-        discovery_jobs = sample_cols[1].number_input(
-            "并行进程数", 1, 16, 8, 1, key="group_discovery_jobs"
-        )
-        discovery_seed = sample_cols[2].number_input(
-            "随机种子", 0, 999999, 42, 1, key="group_discovery_seed"
+    with st.container(border=True):
+        st.markdown("#### 1. 离线分组规则发现")
+        st.caption(
+            "随机生成若干代表性拓扑，分别完成强度和位移分析，再根据受力响应、空间位置及对称关系发现稳定分组规则。"
         )
 
-    run_discovery = st.button("运行离线分组", type="primary", use_container_width=True)
-    if run_discovery:
-        progress = st.progress(0, text="正在准备代表模型...")
-        with ThreadPoolExecutor(max_workers=1) as executor:
-            future = executor.submit(
-                discover_groups,
-                model,
-                pressure_pa=pressure_kpa * 1000.0,
-                n_samples=int(n_samples),
-                seed=int(discovery_seed),
-                n_jobs=int(discovery_jobs),
-                group_counts=group_counts,
-            )
-            progress_value = 5
-            while not future.done():
-                progress.progress(
-                    progress_value, text="正在分析代表模型并发现分组规则..."
+        with st.expander("规则发现参数", expanded=grouping.ruleset is None):
+            group_cols = st.columns(4)
+            group_counts = [
+                col.slider(label, 1, 3, default, key=key)
+                for col, label, default, key in zip(
+                    group_cols,
+                    ("框架梁组数", "主梁组数", "次梁组数", "支撑梁组数"),
+                    (1, 2, 2, 2),
+                    GROUP_COUNTS,
                 )
-                progress_value = min(progress_value + 3, 90)
-                time.sleep(0.4)
-            grouping.ruleset = future.result()
-        progress.progress(100, text="离线分组完成")
-        time.sleep(0.3)
-        progress.empty()
-        grouping.optimization_result = None
-        grouping.optimization_log = ""
-        grouping.discovery_signature = session.model_bundle["signature"]
-        grouping.discovery_pressure_pa = pressure_kpa * 1000.0
-        st.success("离线分组规则发现完成。")
+            ]
 
-    ruleset = grouping.ruleset
-    if ruleset is None:
-        st.info("请先运行离线分组，生成当前结构的稳定分组规则。")
-        return
+            sample_cols = st.columns(3)
+            n_samples = sample_cols[0].number_input(
+                "代表模型数量", 2, 50, 24, 1, key="group_samples"
+            )
+            discovery_jobs = sample_cols[1].number_input(
+                "并行进程数", 1, 16, 8, 1, key="group_discovery_jobs"
+            )
+            discovery_seed = sample_cols[2].number_input(
+                "随机种子", 0, 999999, 42, 1, key="group_discovery_seed"
+            )
 
-    pressure_matches_rules = (
-        abs(grouping.discovery_pressure_pa - pressure_kpa * 1000.0) < 1e-6
-    )
-    if not pressure_matches_rules:
-        st.warning("设计内压已改变。请重新运行离线分组后再进行优化。")
-
-    view_col, data_col = st.columns([1.7, 1.7])
-    with view_col:
-        grouping_figure = build_section_grouping_figure(model, ruleset)
-        grouping_figure.update_layout(height=420, margin=dict(l=0, r=0, t=45, b=0))
-        st.plotly_chart(grouping_figure, use_container_width=True)
-    with data_col:
-        st.dataframe(
-            _prototype_rows(ruleset), use_container_width=True, hide_index=True
-        )
-
-    st.divider()
-    st.subheader("2. 分组截面与拓扑迭代优化")
-    with st.expander("优化参数", expanded=grouping.optimization_result is None):
-        ga_cols = st.columns(5)
-        eval_mode = ga_cols[0].selectbox(
-            "评估方式",
-            ["surrogate", "fea"],
-            format_func=lambda value: "代理模型" if value == "surrogate" else "有限元",
-            key="group_eval_mode",
-        )
-        pop_size = ga_cols[1].number_input(
-            "候选方案规模", 8, 256, 32, 8, key="group_pop_size"
-        )
-        generations = ga_cols[2].number_input(
-            "优化轮次", 1, 100, 10, 1, key="group_generations"
-        )
-        ga_jobs = ga_cols[3].number_input(
-            "并行进程数", 1, 16, 4, 1, key="group_ga_jobs"
-        )
-        ga_seed = ga_cols[4].number_input(
-            "随机种子", 0, 999999, 42, 1, key="group_ga_seed"
-        )
-
-    run_optimization = st.button(
-        "开始迭代优化",
-        type="primary",
-        use_container_width=True,
-        disabled=not pressure_matches_rules,
-    )
-    log_box = st.empty()
-    if log := grouping.optimization_log:
-        log_box.code(_format_log(log[-12000:]))
-    if run_optimization:
-        log_buffer = StreamlitLogBuffer(log_box)
-        with st.spinner("正在执行分组迭代优化与有限元校核..."):
-            with redirect_stdout(log_buffer):
-                grouping.optimization_result = run_grouped(
-                    params,
-                    ruleset,
+        run_discovery = st.button("运行离线分组", type="primary", use_container_width=True)
+        if run_discovery:
+            progress = st.progress(0, text="正在准备代表模型...")
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                future = executor.submit(
+                    discover_groups,
+                    model,
                     pressure_pa=pressure_kpa * 1000.0,
-                    eval_mode=eval_mode,
-                    pop_size=int(pop_size),
-                    generations=int(generations),
-                    n_jobs=int(ga_jobs),
-                    seed=int(ga_seed),
+                    n_samples=int(n_samples),
+                    seed=int(discovery_seed),
+                    n_jobs=int(discovery_jobs),
+                    group_counts=group_counts,
                 )
-        grouping.optimization_log = log_buffer.getvalue()
-        st.success("分组优化与有限元校核完成。")
+                progress_value = 5
+                while not future.done():
+                    progress.progress(
+                        progress_value, text="正在分析代表模型并发现分组规则..."
+                    )
+                    progress_value = min(progress_value + 3, 90)
+                    time.sleep(0.4)
+                grouping.ruleset = future.result()
+            progress.progress(100, text="离线分组完成")
+            time.sleep(0.3)
+            progress.empty()
+            grouping.optimization_result = None
+            grouping.optimization_log = ""
+            grouping.discovery_signature = session.model_bundle["signature"]
+            grouping.discovery_pressure_pa = pressure_kpa * 1000.0
+            st.success("离线分组规则发现完成。")
+
+        ruleset = grouping.ruleset
+        if ruleset is None:
+            st.info("请先运行离线分组，生成当前结构的稳定分组规则。")
+            return
+
+        pressure_matches_rules = (
+            abs(grouping.discovery_pressure_pa - pressure_kpa * 1000.0) < 1e-6
+        )
+        if not pressure_matches_rules:
+            st.warning("设计内压已改变。请重新运行离线分组后再进行优化。")
+
+        view_col, data_col = st.columns([1.7, 1.7])
+        with view_col:
+            grouping_figure = build_section_grouping_figure(model, ruleset)
+            grouping_figure.update_layout(height=420, margin=dict(l=0, r=0, t=45, b=0))
+            st.plotly_chart(grouping_figure, use_container_width=True)
+        with data_col:
+            st.dataframe(
+                _prototype_rows(ruleset), use_container_width=True, hide_index=True
+            )
+
+    with st.container(border=True):
+        st.markdown("#### 2. 分组截面与拓扑迭代优化")
+        with st.expander("优化参数", expanded=grouping.optimization_result is None):
+            ga_cols = st.columns(5)
+            eval_mode = ga_cols[0].selectbox(
+                "评估方式",
+                ["surrogate", "fea"],
+                format_func=lambda value: "代理模型" if value == "surrogate" else "有限元",
+                key="group_eval_mode",
+            )
+            pop_size = ga_cols[1].number_input(
+                "候选方案规模", 8, 256, 32, 8, key="group_pop_size"
+            )
+            generations = ga_cols[2].number_input(
+                "优化轮次", 1, 100, 10, 1, key="group_generations"
+            )
+            ga_jobs = ga_cols[3].number_input(
+                "并行进程数", 1, 16, 4, 1, key="group_ga_jobs"
+            )
+            ga_seed = ga_cols[4].number_input(
+                "随机种子", 0, 999999, 42, 1, key="group_ga_seed"
+            )
+
+        run_optimization = st.button(
+            "开始迭代优化",
+            type="primary",
+            use_container_width=True,
+            disabled=not pressure_matches_rules,
+        )
+        log_box = st.empty()
+        if log := grouping.optimization_log:
+            log_box.code(_format_log(log[-12000:]))
+        if run_optimization:
+            log_buffer = StreamlitLogBuffer(log_box)
+            with st.spinner("正在执行分组迭代优化与有限元校核..."):
+                with redirect_stdout(log_buffer):
+                    grouping.optimization_result = run_grouped(
+                        params,
+                        ruleset,
+                        pressure_pa=pressure_kpa * 1000.0,
+                        eval_mode=eval_mode,
+                        pop_size=int(pop_size),
+                        generations=int(generations),
+                        n_jobs=int(ga_jobs),
+                        seed=int(ga_seed),
+                    )
+            grouping.optimization_log = log_buffer.getvalue()
+            st.success("分组优化与有限元校核完成。")
 
     result = grouping.optimization_result
     if result is None:
         return
 
-    st.divider()
-    st.subheader("3. 最终设计与 FEA 校核")
-    metric_cols = st.columns(4)
-    metric_cols[0].metric("最终质量", f"{result.fea_result.mass:.1f} kg")
-    metric_cols[1].metric("应力比", f"{result.fea_result.u_sigma:.3f}")
-    metric_cols[2].metric("位移比", f"{result.fea_result.u_delta:.3f}")
-    metric_cols[3].metric(
-        "FEA 校核", "通过" if result.fea_result.feasible else "未通过"
-    )
-
-    detail_cols = st.columns(2)
-    detail_cols[0].metric("最大应力", f"{result.fea_result.max_stress_mpa:.2f} MPa")
-    detail_cols[0].write(f"位置：{result.fea_result.max_stress_pos}")
-    detail_cols[1].metric("最大位移", f"{result.fea_result.max_deflection_mm:.2f} mm")
-    detail_cols[1].write(f"位置：节点 {result.fea_result.max_deflection_pos}")
-
-    if not result.fea_result.feasible:
-        st.error(
-            "最终方案未通过 FEA 校核，请扩大候选方案规模或增加优化轮次后重新优化。"
+    with st.container(border=True):
+        st.markdown("#### 3. 最终设计与 FEA 校核")
+        metric_cols = st.columns(4)
+        metric_cols[0].metric("最终质量", f"{result.fea_result.mass:.1f} kg")
+        metric_cols[1].metric("应力比", f"{result.fea_result.u_sigma:.3f}")
+        metric_cols[2].metric("位移比", f"{result.fea_result.u_delta:.3f}")
+        metric_cols[3].metric(
+            "FEA 校核", "通过" if result.fea_result.feasible else "未通过"
         )
 
-    result_cols = st.columns(2)
-    with result_cols[0]:
-        st.markdown("#### 最终拓扑参数")
-        st.dataframe(
-            _topology_rows(result.topology), use_container_width=True, hide_index=True
-        )
-    with result_cols[1]:
-        st.markdown("#### 各分组最终截面")
-        st.dataframe(
-            section_result_rows(result), use_container_width=True, hide_index=True
-        )
+        detail_cols = st.columns(2)
+        detail_cols[0].metric("最大应力", f"{result.fea_result.max_stress_mpa:.2f} MPa")
+        detail_cols[0].write(f"位置：{result.fea_result.max_stress_pos}")
+        detail_cols[1].metric("最大位移", f"{result.fea_result.max_deflection_mm:.2f} mm")
+        detail_cols[1].write(f"位置：节点 {result.fea_result.max_deflection_pos}")
+
+        if not result.fea_result.feasible:
+            st.error(
+                "最终方案未通过 FEA 校核，请扩大候选方案规模或增加优化轮次后重新优化。"
+            )
+
+        result_cols = st.columns(2)
+        with result_cols[0]:
+            st.markdown("#### 最终拓扑参数")
+            st.dataframe(
+                _topology_rows(result.topology), use_container_width=True, hide_index=True
+            )
+        with result_cols[1]:
+            st.markdown("#### 各分组最终截面")
+            st.dataframe(
+                section_result_rows(result), use_container_width=True, hide_index=True
+            )

@@ -17,20 +17,21 @@ from src.structure.structural_model import StructuralModel
 
 
 def render_analysis(session):
-    st.header("OpenSees 有限元模型分析")
+    st.subheader("OpenSees 有限元模型分析")
     if not session.has_model():
         st.info("请先生成参数化模型。")
         return
 
     model = session.model
     analysis = session.analysis
-    controls, content = st.columns([1, 3], gap="large")
-    with controls, st.container(border=True, key="embedded_analysis_controls"):
-        st.subheader("分析参数设置")
-        mesh_size = st.slider(
+    with st.container(border=True, key="embedded_analysis_controls"):
+        c_mesh, c_press, c_type, c_case, c_run = st.columns(
+            [1.2, 1.0, 0.9, 1.6, 0.9], gap="medium", vertical_alignment="bottom"
+        )
+        mesh_size = c_mesh.slider(
             "网格大小 (m)", 0.1, 1.0, float(analysis.mesh_size), 0.05, key="mesh_size"
         )
-        pressure_pa = st.number_input(
+        pressure_pa = c_press.number_input(
             "内压荷载 (Pa)",
             min_value=0,
             max_value=50000,
@@ -39,7 +40,7 @@ def render_analysis(session):
             key="pressure_pa",
         )
         types = ["静力分析", "模态分析"]
-        analysis_type = st.selectbox(
+        analysis_type = c_type.selectbox(
             "分析类型",
             types,
             index=types.index(analysis.analysis_type),
@@ -47,124 +48,99 @@ def render_analysis(session):
         )
         modal = analysis_type == "模态分析"
         if modal:
-            num_modes = st.slider(
+            num_modes = c_case.slider(
                 "模态数量", 1, 10, int(analysis.num_modes), 1, key="num_modes"
             )
             load_case = analysis.load_case
         else:
             cases = list(STATIC_LOAD_CASES)
-            load_case = st.selectbox(
+            load_case = c_case.selectbox(
                 "荷载工况",
                 cases,
                 index=cases.index(analysis.load_case),
                 key="load_case",
             )
             num_modes = analysis.num_modes
-        run_analysis = st.button("运行分析", type="primary", width="stretch")
+        run_analysis = c_run.button("运行分析", type="primary", width="stretch")
 
-    with content:
-        render_analysis_summary(session, model)
-        if run_analysis:
-            try:
-                with st.spinner("正在生成网格并运行分析..."):
-                    solve_analysis(
-                        analysis,
-                        model,
-                        mesh_size=mesh_size,
-                        pressure_pa=pressure_pa,
-                        load_case=load_case,
-                        num_modes=num_modes,
-                        modal=modal,
-                    )
-                st.success(f"{analysis_type}完成。")
-            except Exception as exc:
-                st.error(f"分析失败: {exc}")
-        render_analysis_results(analysis)
-
-
-def render_analysis_summary(session, model):
-    col1, col2 = st.columns([3, 1])
-    with col1:
-        params = session.params
-        with st.expander("🧾 当前参数摘要（按列查看）", expanded=True):
-            summary_col1, summary_col2, summary_col3, summary_col4 = st.columns(4)
-            with summary_col1:
-                st.write(
-                    f"布局模式: {'工程版' if isinstance(params, EngineeringLayoutParameters) else '研究版'}"
+    render_analysis_summary(session, model, expanded=not analysis.analysis_done)
+    if run_analysis:
+        try:
+            with st.spinner("正在生成网格并运行分析..."):
+                solve_analysis(
+                    analysis,
+                    model,
+                    mesh_size=mesh_size,
+                    pressure_pa=pressure_pa,
+                    load_case=load_case,
+                    num_modes=num_modes,
+                    modal=modal,
                 )
-                st.write(
-                    f"尺寸: {params.length:.2f} × {params.width:.2f} × {params.height:.2f} m"
-                )
-                st.write(f"主梁间距: {params.main_beam_spacing:.2f} m")
-                st.write(f"支撑梁: {'添加' if params.add_support_beam else '不添加'}")
-                if isinstance(params, EngineeringLayoutParameters):
-                    st.write(f"支撑梁最大间距: {params.support_beam_max_spacing:.2f} m")
-            with summary_col2:
-                lib = session.section_library
-                assignment = session.model.section_assignment
-                for beam_type in sorted(
-                    BEAM_SECTION_TYPES, key=lambda item: int(item.value)
-                ):
-                    group_ids = [
-                        group_id
-                        for group_id, group in assignment.groups.items()
-                        if group.beam_type == beam_type
-                    ]
-                    names = [
-                        lib.get_section(
-                            BEAM_SECTION_TYPES[beam_type],
-                            assignment.groups[group_id].section_index,
-                        ).name
-                        for group_id in group_ids
-                    ]
-                    st.write(f"{beam_type.name}: {', '.join(names)}")
-            with summary_col3:
-                st.write(
-                    f"截面库: {'研究版' if 'large' in getattr(lib, 'file_path', '') else '工程版'}"
-                )
-                if isinstance(params, ResearchLayoutParameters):
-                    st.write(f"宽向次梁分段: {params.num_secondary_width}")
-                    st.write(f"高向次梁分段: {params.num_secondary_height}")
-                elif isinstance(params, EngineeringLayoutParameters):
-                    st.write(f"前窗 spans: {params.window.front_spans}")
-                    st.write(f"后窗 spans: {params.window.back_spans}")
-                    st.write(f"右窗 spans: {params.window.right_spans}")
-                    st.write(
-                        f"门洞: {params.door.width:.2f}m × {params.door.height:.2f}m"
-                    )
-            with summary_col4:
-                st.write(f"长：{params.length:.2f} m")
-                st.write(f"宽：{params.width:.2f} m")
-                st.write(f"高：{params.height:.2f} m")
+            st.success(f"{analysis_type}完成。")
+        except Exception as exc:
+            st.error(f"分析失败: {exc}")
+    render_analysis_results(analysis)
 
-        # preview_model = analysis.meshed_model if analysis.meshed_model is not None else model
-        # preview_label = "网格模型" if analysis.meshed_model is not None else "原始模型"
-        # with st.expander(f"🧩 {preview_label}预览（高亮门窗封板）", expanded=False):
-        #     st.plotly_chart(build_structure_figure(preview_model), width="stretch")
 
-    with col2:
-        st.subheader("📊 模型统计")
-        stat_col1, stat_col2 = st.columns(2)
+def render_analysis_summary(session, model, expanded=True):
+    params = session.params
+    lib = session.section_library
+    assignment = session.model.section_assignment
 
-        with stat_col1:
-            st.metric(
-                "梁单元",
-                len([beam for beam in model.beams.values() if not beam.is_virtual]),
+    stat_cols = st.columns(4)
+    stat_cols[0].metric(
+        "梁单元",
+        len([beam for beam in model.beams.values() if not beam.is_virtual]),
+    )
+    stat_cols[1].metric("板单元", len(model.plates))
+    stat_cols[2].metric(
+        "封板数量",
+        len([plate for plate in model.plates.values() if plate.panel_type == "opening"]),
+    )
+    stat_cols[3].metric("总质量", f"{model.calculate_mass_kg():.1f} kg")
+
+    with st.expander("当前模型参数摘要", expanded=expanded):
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            st.write(
+                f"布局模式: {'工程版' if isinstance(params, EngineeringLayoutParameters) else '研究版'}"
             )
-            st.metric("板单元", len(model.plates))
-
-        with stat_col2:
-            st.metric(
-                "封板数量",
-                len(
-                    [
-                        plate
-                        for plate in model.plates.values()
-                        if plate.panel_type == "opening"
-                    ]
-                ),
+            st.write(
+                f"尺寸: {params.length:.2f} × {params.width:.2f} × {params.height:.2f} m"
             )
-            st.metric("总质量", f"{model.calculate_mass_kg():.1f} kg")
+            st.write(f"主梁间距: {params.main_beam_spacing:.2f} m")
+            st.write(f"支撑梁: {'添加' if params.add_support_beam else '不添加'}")
+            if isinstance(params, EngineeringLayoutParameters):
+                st.write(f"支撑梁最大间距: {params.support_beam_max_spacing:.2f} m")
+        with c2:
+            st.write(
+                f"截面库: {'研究版' if 'large' in getattr(lib, 'file_path', '') else '工程版'}"
+            )
+            for beam_type in sorted(
+                BEAM_SECTION_TYPES, key=lambda item: int(item.value)
+            ):
+                group_ids = [
+                    group_id
+                    for group_id, group in assignment.groups.items()
+                    if group.beam_type == beam_type
+                ]
+                names = [
+                    lib.get_section(
+                        BEAM_SECTION_TYPES[beam_type],
+                        assignment.groups[group_id].section_index,
+                    ).name
+                    for group_id in group_ids
+                ]
+                st.write(f"{beam_type.name}: {', '.join(names)}")
+        with c3:
+            if isinstance(params, ResearchLayoutParameters):
+                st.write(f"宽向次梁分段: {params.num_secondary_width}")
+                st.write(f"高向次梁分段: {params.num_secondary_height}")
+            elif isinstance(params, EngineeringLayoutParameters):
+                st.write(f"前窗 spans: {params.window.front_spans}")
+                st.write(f"后窗 spans: {params.window.back_spans}")
+                st.write(f"右窗 spans: {params.window.right_spans}")
+                st.write(f"门洞: {params.door.width:.2f}m × {params.door.height:.2f}m")
 
 
 def render_analysis_results(analysis):

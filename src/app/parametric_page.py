@@ -18,61 +18,44 @@ from src.structure.section_assignment import BEAM_SECTION_TYPES
 from src.structure.section_library import SectionLibrary, SectionType
 
 
-def render_parametric(session, optimizer=None):
-    st.header("模块化舱体结构参数化生成")
+def _render_model_controls(defaults, section_library):
+    with st.container(border=True, key="embedded_model_controls"):
+        geom_col, topo_col, win_col, sec_col = st.columns(4, gap="medium")
 
-    pending_update = st.session_state.pop("pending_optimization_update", None)
-    if pending_update:
-        for key, value in pending_update.items():
-            st.session_state[key] = value
+        with geom_col:
+            st.markdown("**几何尺寸**")
+            length = st.slider(
+                "舱体长度 (m)", 7.2, 12.0, float(defaults["L"]), 0.1, key="L"
+            )
+            width = st.number_input(
+                "舱体宽度 (m)", value=float(defaults["W"]), step=0.1, key="W"
+            )
+            height = st.number_input(
+                "舱体高度 (m)", value=float(defaults["H"]), step=0.1, key="H"
+            )
 
-    defaults = hydrate_defaults()
-    defaults["layout_mode"] = "engineering"
+        with topo_col:
+            st.markdown("**拓扑布置**")
+            beam_spacing = st.slider(
+                "主梁间距 (m)",
+                0.5,
+                1.5,
+                min(max(float(defaults["beam_spacing"]), 0.5), 1.5),
+                0.05,
+                key="beam_spacing",
+            )
+            support_beam_max_spacing = st.slider(
+                "支撑梁最大间距 (m)",
+                0.3,
+                1.5,
+                float(defaults["support_beam_max_spacing"]),
+                0.05,
+                key="support_beam_max_spacing",
+            )
+            add_brace = st.checkbox(
+                "添加支撑梁 (Brace)", value=defaults["add_brace"], key="add_brace"
+            )
 
-    controls, content = st.columns([1, 3], gap="large")
-    with controls, st.container(height=1280, border=True, key="embedded_model_controls"):
-        layout_mode = "engineering"
-
-        st.header("⚙️ 几何参数控制")
-        st.caption("当前使用工程版布局")
-        length = st.slider(
-            "舱体长度 (Length)", 7.2, 12.0, float(defaults["L"]), 0.1, key="L"
-        )
-        width = st.number_input(
-            "舱体宽度 (Width)", value=float(defaults["W"]), step=0.1, key="W"
-        )
-        height = st.number_input(
-            "舱体高度 (Height)", value=float(defaults["H"]), step=0.1, key="H"
-        )
-        section_library = session.section_library or SectionLibrary(
-            "src/data/steel_sections.json"
-        )
-
-        st.divider()
-        st.header("📐 拓扑与截面")
-        beam_spacing = st.slider(
-            "主梁间距",
-            0.5,
-            1.5 if layout_mode == "engineering" else 3.0,
-            min(
-                max(float(defaults["beam_spacing"]), 0.5),
-                1.5 if layout_mode == "engineering" else 3.0,
-            ),
-            0.05,
-            key="beam_spacing",
-        )
-        add_brace = st.checkbox(
-            "添加支撑梁 (Brace)", value=defaults["add_brace"], key="add_brace"
-        )
-
-        support_beam_max_spacing = st.slider(
-            "支撑梁最大间距 (m)",
-            0.3,
-            1.5,
-            float(defaults["support_beam_max_spacing"]),
-            0.05,
-            key="support_beam_max_spacing",
-        )
         preview_engine = build_engineering_preview(
             length, width, height, beam_spacing, add_brace, support_beam_max_spacing
         )
@@ -80,72 +63,86 @@ def render_parametric(session, optimizer=None):
         right_span_options = list(
             range(len(sorted(preview_engine.secondary_x_locs)) + 1)
         )
-        st.subheader("🪟 窗户参数")
-        front_spans = st.multiselect(
-            "前立面窗户 spans",
-            options=main_span_options,
-            default=[
-                idx for idx in defaults["front_spans"] if idx in main_span_options
-            ],
-            key="front_spans",
-        )
-        back_spans = st.multiselect(
-            "后立面窗户 spans",
-            options=main_span_options,
-            default=[idx for idx in defaults["back_spans"] if idx in main_span_options],
-            key="back_spans",
-        )
-        right_spans = st.multiselect(
-            "右立面窗户 spans",
-            options=right_span_options,
-            default=[
-                idx for idx in defaults["right_spans"] if idx in right_span_options
-            ],
-            key="right_spans",
-        )
 
-        st.subheader("🔩 截面选择")
-        box_sections = section_library.get_sections(SectionType.BOX)
-        h_main_sections = section_library.get_sections(SectionType.H_MAIN)
-        h_sec_sections = section_library.get_sections(SectionType.H_SEC)
-        channel_sections = section_library.get_sections(SectionType.CHANNEL)
+        with win_col:
+            st.markdown("**立面开窗**")
+            front_spans = st.multiselect(
+                "前立面窗户 spans",
+                options=main_span_options,
+                default=[
+                    idx for idx in defaults["front_spans"] if idx in main_span_options
+                ],
+                key="front_spans",
+            )
+            back_spans = st.multiselect(
+                "后立面窗户 spans",
+                options=main_span_options,
+                default=[
+                    idx for idx in defaults["back_spans"] if idx in main_span_options
+                ],
+                key="back_spans",
+            )
+            right_spans = st.multiselect(
+                "右立面窗户 spans",
+                options=right_span_options,
+                default=[
+                    idx for idx in defaults["right_spans"] if idx in right_span_options
+                ],
+                key="right_spans",
+            )
 
-        frame_idx = st.selectbox(
-            "边框梁 (Frame)",
-            range(len(box_sections)),
-            format_func=lambda i: f"{i}: {box_sections[i].name}",
-            index=defaults["frame_idx"],
-            key="frame_idx",
-        )
-        main_idx = st.selectbox(
-            "主梁 (Main)",
-            range(len(h_main_sections)),
-            format_func=lambda i: f"{i}: {h_main_sections[i].name}",
-            index=defaults["main_idx"],
-            key="main_idx",
-        )
-        sec_idx = st.selectbox(
-            "次梁 (Secondary)",
-            range(len(h_sec_sections)),
-            format_func=lambda i: f"{i}: {h_sec_sections[i].name}",
-            index=defaults["sec_idx"],
-            key="sec_idx",
-        )
-        brace_idx = st.selectbox(
-            "支撑梁 (Brace)",
-            range(len(channel_sections)),
-            format_func=lambda i: f"{i}: {channel_sections[i].name}",
-            index=defaults["brace_idx"],
-            key="brace_idx",
-        )
+        with sec_col:
+            st.markdown("**构件截面**")
+            box_sections = section_library.get_sections(SectionType.BOX)
+            h_main_sections = section_library.get_sections(SectionType.H_MAIN)
+            h_sec_sections = section_library.get_sections(SectionType.H_SEC)
+            channel_sections = section_library.get_sections(SectionType.CHANNEL)
+
+            frame_idx = st.selectbox(
+                "边框梁 (Frame)",
+                range(len(box_sections)),
+                format_func=lambda i: f"{i}: {box_sections[i].name}",
+                index=defaults["frame_idx"],
+                key="frame_idx",
+            )
+            main_idx = st.selectbox(
+                "主梁 (Main)",
+                range(len(h_main_sections)),
+                format_func=lambda i: f"{i}: {h_main_sections[i].name}",
+                index=defaults["main_idx"],
+                key="main_idx",
+            )
+            sec_idx = st.selectbox(
+                "次梁 (Secondary)",
+                range(len(h_sec_sections)),
+                format_func=lambda i: f"{i}: {h_sec_sections[i].name}",
+                index=defaults["sec_idx"],
+                key="sec_idx",
+            )
+            brace_idx = st.selectbox(
+                "支撑梁 (Brace)",
+                range(len(channel_sections)),
+                format_func=lambda i: f"{i}: {channel_sections[i].name}",
+                index=defaults["brace_idx"],
+                key="brace_idx",
+            )
 
         st.divider()
-        st.header("👁️ 视图设置")
-        show_plates = st.checkbox("显示蒙皮 (Plates)", value=True, key="show_plates")
-        show_nodes = st.checkbox("显示节点 (Nodes)", value=False, key="show_nodes")
-        # st.subheader("🧪 调试")
-        # show_meshed_debug = st.checkbox("显示网格划分结果", value=False, key="show_meshed_debug")
-        # mesh_size_debug = st.slider("调试网格尺寸 (m)", 0.1, 1.0, 0.5, 0.05, key="mesh_size_debug")
+        plate_col, node_col, _, btn_col = st.columns(
+            [1, 1, 2, 1.2], vertical_alignment="center"
+        )
+        show_plates = plate_col.checkbox(
+            "显示蒙皮 (Plates)", value=True, key="show_plates"
+        )
+        show_nodes = node_col.checkbox(
+            "显示节点 (Nodes)", value=False, key="show_nodes"
+        )
+        generate = btn_col.button(
+            "生成 / 更新模型",
+            key="manual_generate_model",
+            type="primary",
+            width="stretch",
+        )
 
     inputs = dict(
         L=length,
@@ -162,9 +159,28 @@ def render_parametric(session, optimizer=None):
         sec_idx=sec_idx,
         brace_idx=brace_idx,
     )
-    if controls.button(
-        "生成 / 更新模型", key="manual_generate_model", width="stretch"
-    ) or (
+    return inputs, show_plates, show_nodes, generate
+
+
+def render_parametric(session, optimizer=None):
+    st.subheader("模块化舱体结构参数化生成")
+    st.caption("当前使用工程版布局 · 调整参数后点击「生成 / 更新模型」，或直接在上方对话中提出需求。")
+
+    pending_update = st.session_state.pop("pending_optimization_update", None)
+    if pending_update:
+        for key, value in pending_update.items():
+            st.session_state[key] = value
+
+    defaults = hydrate_defaults()
+    defaults["layout_mode"] = "engineering"
+    section_library = session.section_library or SectionLibrary(
+        "src/data/steel_sections.json"
+    )
+
+    inputs, show_plates, show_nodes, generate = _render_model_controls(
+        defaults, section_library
+    )
+    if generate or (
         session.has_model() and any(defaults[k] != value for k, value in inputs.items())
     ):
         try:
@@ -172,9 +188,9 @@ def render_parametric(session, optimizer=None):
             model = build_draft_model(draft, section_library)
             session.set_model_bundle(model.params, model, section_library)
         except (ValueError, ValidationError) as exc:
-            controls.error(str(exc))
+            st.error(str(exc))
     if not session.has_model():
-        content.info("尚未创建模型。")
+        st.info("尚未创建模型。请确认上方参数后点击「生成 / 更新模型」。")
         return
     params, model = session.params, session.model
     result_key = st.session_state.pop("pending_result_binding", None)
@@ -186,33 +202,33 @@ def render_parametric(session, optimizer=None):
         model, show_plates=show_plates, show_nodes=show_nodes
     )
 
-    with content:
-        render_model_and_optimization(
-            session, params, model, section_library, figure, optimizer
-        )
+    render_model_and_optimization(
+        session, params, model, section_library, figure, optimizer
+    )
 
 
 def render_model_and_optimization(
     session, params, model, section_library, figure, optimizer
 ):
     display_model, display_label = model, "原始模型"
-    col1, col2 = st.columns([3, 1])
-    with col1:
+    col1, col2 = st.columns([3.2, 1.1], gap="medium")
+    with col1, st.container(border=True):
         st.caption(f"当前显示: {display_label}")
         st.plotly_chart(figure, width="stretch")
 
-    with col2:
-        st.subheader("📊 结构统计")
-        st.metric("布局模式", "工程版")
-        st.caption(f"截面库: {section_library.file_path}")
-        st.metric("当前视图", display_label)
-        st.metric("总质量 (估算)", f"{display_model.calculate_mass_kg():.2f} kg")
-        st.metric("节点数量", len(display_model.points))
-        st.metric(
+    with col2, st.container(border=True):
+        st.markdown("**结构统计**")
+        stat_a, stat_b = st.columns(2)
+        stat_a.metric("布局模式", "工程版")
+        stat_b.metric("当前视图", display_label)
+        stat_a.metric("总质量 (估算)", f"{display_model.calculate_mass_kg():.2f} kg")
+        stat_b.metric("节点数量", len(display_model.points))
+        stat_a.metric(
             "梁单元数量",
             len([beam for beam in display_model.beams.values() if not beam.is_virtual]),
         )
-        st.metric("钢板数量", len(display_model.plates))
+        stat_b.metric("钢板数量", len(display_model.plates))
+        st.caption(f"截面库: {section_library.file_path}")
 
     class StreamlitLogBuffer(StringIO):
         def __init__(self, placeholder):
