@@ -107,7 +107,7 @@ with st.sidebar:
         num_modes = st.slider("模态数量", 1, 10, int(analysis.num_modes), 1, key="num_modes")
         load_case = analysis.load_case
 
-    run_analysis = st.button("🚀 运行分析", type="primary", use_container_width=True)
+    run_analysis = st.button("🚀 运行分析", type="primary", width="stretch")
 
 analysis.mesh_size = mesh_size
 analysis.pressure_pa = pressure_pa
