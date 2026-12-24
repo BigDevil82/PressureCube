@@ -67,6 +67,7 @@ st.markdown(
 }
 [data-testid="stChatInputTextArea"] { min-height: 76px !important; }
 [data-testid="stBottomBlockContainer"] { padding-top: 0.45rem; padding-bottom: 0.75rem; }
+.st-key-chat_header, .st-key-parameter_header { min-height: 44px; overflow: visible; }
 .st-key-chat_header h3, .st-key-parameter_header h3 { padding-block: 0; }
 .st-key-parameter_fields [data-testid="stHorizontalBlock"] { flex-wrap: nowrap; }
 .st-key-parameter_fields [data-testid="stColumn"] { min-width: 0 !important; }
@@ -97,7 +98,6 @@ def read_edits(kind):
 
 
 PANEL_HEIGHT = 420
-HEADER_HEIGHT = 42
 WINDOW_HELP = "窗跨从 1 开始，多个跨号用顿号分隔，例如 2、4。"
 
 
@@ -132,7 +132,6 @@ def pending_parameters(draft, job, catalog):
         title = "待确认 · 模型参数"
     with st.container(
         key="parameter_header",
-        height=HEADER_HEIGHT,
         border=False,
         horizontal=True,
         vertical_alignment="center",
@@ -406,7 +405,6 @@ chat_col, work_col = st.columns([5, 7], gap="large")
 with chat_col:
     with st.container(
         key="chat_header",
-        height=HEADER_HEIGHT,
         border=False,
         horizontal=True,
         horizontal_alignment="distribute",

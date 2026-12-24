@@ -128,7 +128,7 @@ def render_grouping_workflow(session, pressure_kpa):
                 "随机种子", 0, 999999, 42, 1, key="group_discovery_seed"
             )
 
-        run_discovery = st.button("运行离线分组", type="primary", use_container_width=True)
+        run_discovery = st.button("运行离线分组", type="primary", width="stretch")
         if run_discovery:
             progress = st.progress(0, text="正在准备代表模型...")
             with ThreadPoolExecutor(max_workers=1) as executor:
@@ -173,10 +173,10 @@ def render_grouping_workflow(session, pressure_kpa):
         with view_col:
             grouping_figure = build_section_grouping_figure(model, ruleset)
             grouping_figure.update_layout(height=420, margin=dict(l=0, r=0, t=45, b=0))
-            st.plotly_chart(grouping_figure, use_container_width=True)
+            st.plotly_chart(grouping_figure, width="stretch")
         with data_col:
             st.dataframe(
-                _prototype_rows(ruleset), use_container_width=True, hide_index=True
+                _prototype_rows(ruleset), width="stretch", hide_index=True
             )
 
     with st.container(border=True):
@@ -205,7 +205,7 @@ def render_grouping_workflow(session, pressure_kpa):
         run_optimization = st.button(
             "开始迭代优化",
             type="primary",
-            use_container_width=True,
+            width="stretch",
             disabled=not pressure_matches_rules,
         )
         log_box = st.empty()
@@ -257,10 +257,10 @@ def render_grouping_workflow(session, pressure_kpa):
         with result_cols[0]:
             st.markdown("#### 最终拓扑参数")
             st.dataframe(
-                _topology_rows(result.topology), use_container_width=True, hide_index=True
+                _topology_rows(result.topology), width="stretch", hide_index=True
             )
         with result_cols[1]:
             st.markdown("#### 各分组最终截面")
             st.dataframe(
-                section_result_rows(result), use_container_width=True, hide_index=True
+                section_result_rows(result), width="stretch", hide_index=True
             )
