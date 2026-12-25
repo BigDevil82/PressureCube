@@ -64,7 +64,10 @@ GROUP_COUNTS = (
 
 
 def show_tab(tab, optimizer=None):
-    st.session_state["workspace_tab_selection"] = (tab, optimizer)
+    target = (tab, optimizer)
+    if st.session_state.get("workspace_tab_selection") == target:
+        return
+    st.session_state["workspace_tab_selection"] = target
     # Streamlit 1.52 applies the default tab only when the tab list mounts.
     st.session_state["workspace_tab_revision"] = (
         st.session_state.get("workspace_tab_revision", 0) + 1

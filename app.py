@@ -13,6 +13,7 @@ from src.app.chat_jobs import (
     describe_job_settings,
     execute_job,
     optimization_model,
+    preload_optimization_job,
     prepare_job,
     run_optimization_job,
 )
@@ -83,6 +84,8 @@ st.markdown(
 .st-key-embedded_model_controls p strong,
 .st-key-embedded_analysis_controls p strong,
 .st-key-embedded_grouping_controls p strong { font-size: 0.9rem; }
+[data-baseweb="popover"] [data-testid="InputInstructions"] { display: none; }
+.st-key-conversation [data-testid="stCaptionContainer"] p { margin-bottom: 0.15rem; }
 </style>
 """,
     unsafe_allow_html=True,
@@ -102,7 +105,7 @@ def read_edits(kind):
     }
 
 
-PANEL_HEIGHT = 420
+PANEL_HEIGHT = 475
 WINDOW_HELP = "窗跨从 1 开始，多个跨号用顿号分隔，例如 2、4。"
 
 
@@ -233,7 +236,8 @@ def apply_optimization_result(job, session, result, rules, log_text):
 def start_optimization_job(job, session):
     if st.session_state.get("running_design_job"):
         return "当前已有优化任务正在运行，请等待完成后再发起新任务。"
-    # Capture inputs on main thread so worker never touches Streamlit state.
+    # Capture inputs and preload lazy modules on main thread before worker launch.
+    preload_optimization_job(job["kind"])
     params, model = session.params, session.model
     existing_rules = session.grouping.ruleset
     executor = ThreadPoolExecutor(max_workers=1)
@@ -694,6 +698,16 @@ st.chat_input(
 
 if st.session_state.pop("scroll_top_pending", False):
     components.html(
-        "<script>window.parent.scrollTo({top: 0, behavior: 'smooth'});</script>",
+        """<script>
+setTimeout(() => {
+  const doc = window.parent.document;
+  if (doc.activeElement && doc.activeElement.blur) doc.activeElement.blur();
+  const scroller =
+    doc.querySelector('[data-testid="stAppScrollToBottomContainer"]') ||
+    doc.querySelector('[data-testid="stMain"]');
+  if (scroller) scroller.scrollTo({top: 0, behavior: 'smooth'});
+  else window.parent.scrollTo({top: 0, behavior: 'smooth'});
+}, 150);
+</script>""",
         height=0,
     )

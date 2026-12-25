@@ -211,7 +211,7 @@ def render_model_and_optimization(
     session, params, model, section_library, figure, optimizer
 ):
     display_model, display_label = model, "原始模型"
-    col1, col2 = st.columns([3.2, 1.1], gap="medium")
+    col1, col2 = st.columns([3.0, 1.3], gap="medium")
     with col1, st.container(border=True):
         st.caption(f"当前显示: {display_label}")
         st.plotly_chart(figure, width="stretch")
@@ -221,7 +221,7 @@ def render_model_and_optimization(
         stat_a, stat_b = st.columns(2)
         stat_a.metric("布局模式", "工程版")
         stat_b.metric("当前视图", display_label)
-        stat_a.metric("总质量 (估算)", f"{display_model.calculate_mass_kg():.2f} kg")
+        stat_a.metric("总质量 (估算)", f"{display_model.calculate_mass_kg():.1f} kg")
         stat_b.metric("节点数量", len(display_model.points))
         stat_a.metric(
             "梁单元数量",

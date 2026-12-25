@@ -24,46 +24,41 @@ def render_analysis(session):
 
     model = session.model
     analysis = session.analysis
+    types = ["静力分析", "模态分析"]
+    cases = list(STATIC_LOAD_CASES)
+    st.session_state.setdefault("mesh_size", float(analysis.mesh_size))
+    st.session_state.setdefault("pressure_pa", int(analysis.pressure_pa))
+    st.session_state.setdefault("analysis_type_select", analysis.analysis_type)
+    st.session_state.setdefault("num_modes", int(analysis.num_modes))
+    st.session_state.setdefault("load_case", analysis.load_case)
     with st.container(border=True, key="embedded_analysis_controls"):
         c_mesh, c_press, c_type, c_case, c_run = st.columns(
             [1.2, 1.0, 0.9, 1.6, 0.9], gap="medium", vertical_alignment="bottom"
         )
-        mesh_size = c_mesh.slider(
-            "网格大小 (m)", 0.1, 1.0, float(analysis.mesh_size), 0.05, key="mesh_size"
-        )
+        mesh_size = c_mesh.slider("网格大小 (m)", 0.1, 1.0, step=0.05, key="mesh_size")
         pressure_pa = c_press.number_input(
             "内压荷载 (Pa)",
             min_value=0,
             max_value=50000,
-            value=int(analysis.pressure_pa),
             step=1000,
             key="pressure_pa",
         )
-        types = ["静力分析", "模态分析"]
         analysis_type = c_type.selectbox(
             "分析类型",
             types,
-            index=types.index(analysis.analysis_type),
             key="analysis_type_select",
         )
         modal = analysis_type == "模态分析"
         if modal:
-            num_modes = c_case.slider(
-                "模态数量", 1, 10, int(analysis.num_modes), 1, key="num_modes"
-            )
+            num_modes = c_case.slider("模态数量", 1, 10, step=1, key="num_modes")
             load_case = analysis.load_case
         else:
-            cases = list(STATIC_LOAD_CASES)
-            load_case = c_case.selectbox(
-                "荷载工况",
-                cases,
-                index=cases.index(analysis.load_case),
-                key="load_case",
-            )
+            load_case = c_case.selectbox("荷载工况", cases, key="load_case")
             num_modes = analysis.num_modes
         run_analysis = c_run.button("运行分析", type="primary", width="stretch")
 
-    render_analysis_summary(session, model, expanded=not analysis.analysis_done)
+    summary_slot = st.empty()
+    status_slot = st.empty()
     if run_analysis:
         try:
             with st.spinner("正在生成网格并运行分析..."):
@@ -76,9 +71,11 @@ def render_analysis(session):
                     num_modes=num_modes,
                     modal=modal,
                 )
-            st.success(f"{analysis_type}完成。")
+            status_slot.success(f"{analysis_type}完成。")
         except Exception as exc:
-            st.error(f"分析失败: {exc}")
+            status_slot.error(f"分析失败: {exc}")
+    with summary_slot.container():
+        render_analysis_summary(session, model, expanded=not analysis.analysis_done)
     render_analysis_results(analysis)
 
 
@@ -99,18 +96,19 @@ def render_analysis_summary(session, model, expanded=True):
     )
     stat_cols[3].metric("总质量", f"{model.calculate_mass_kg():.1f} kg")
 
+    is_engineering = type(params).__name__ == "EngineeringLayoutParameters"
+    is_research = type(params).__name__ == "ResearchLayoutParameters"
+
     with st.expander("当前模型参数摘要", expanded=expanded):
         c1, c2, c3 = st.columns(3)
         with c1:
-            st.write(
-                f"布局模式: {'工程版' if isinstance(params, EngineeringLayoutParameters) else '研究版'}"
-            )
+            st.write(f"布局模式: {'工程版' if is_engineering else '研究版'}")
             st.write(
                 f"尺寸: {params.length:.2f} × {params.width:.2f} × {params.height:.2f} m"
             )
             st.write(f"主梁间距: {params.main_beam_spacing:.2f} m")
             st.write(f"支撑梁: {'添加' if params.add_support_beam else '不添加'}")
-            if isinstance(params, EngineeringLayoutParameters):
+            if is_engineering:
                 st.write(f"支撑梁最大间距: {params.support_beam_max_spacing:.2f} m")
         with c2:
             st.write(
@@ -122,7 +120,7 @@ def render_analysis_summary(session, model, expanded=True):
                 group_ids = [
                     group_id
                     for group_id, group in assignment.groups.items()
-                    if group.beam_type == beam_type
+                    if group.beam_type.name == beam_type.name
                 ]
                 names = [
                     lib.get_section(
@@ -133,10 +131,10 @@ def render_analysis_summary(session, model, expanded=True):
                 ]
                 st.write(f"{beam_type.name}: {', '.join(names)}")
         with c3:
-            if isinstance(params, ResearchLayoutParameters):
+            if is_research:
                 st.write(f"宽向次梁分段: {params.num_secondary_width}")
                 st.write(f"高向次梁分段: {params.num_secondary_height}")
-            elif isinstance(params, EngineeringLayoutParameters):
+            elif is_engineering:
                 st.write(f"前窗 spans: {params.window.front_spans}")
                 st.write(f"后窗 spans: {params.window.back_spans}")
                 st.write(f"右窗 spans: {params.window.right_spans}")

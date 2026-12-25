@@ -58,7 +58,8 @@ def geometry(params):
 def current_sections(model):
     groups = model.section_assignment.groups.values()
     return [
-        next(g.section_index for g in groups if g.beam_type == kind) for kind in KINDS
+        next(g.section_index for g in groups if g.beam_type.name == kind.name)
+        for kind in KINDS
     ]
 
 

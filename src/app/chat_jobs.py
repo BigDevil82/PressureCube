@@ -190,6 +190,27 @@ def execute_job(job, session):
 ASYNC_KINDS = ("ga", "recommend", "discover", "grouped")
 
 
+def preload_optimization_job(kind):
+    """Import lazy optimizer modules on the main thread before worker launch."""
+    if kind == "ga":
+        from src.optimization.finalization import finalize_ungrouped_design  # noqa: F401
+        from src.optimization.parallel_ga import ParallelGAOptimizer  # noqa: F401
+    elif kind == "recommend":
+        from src.optimization.finalization import finalize_ungrouped_design  # noqa: F401
+        from src.reinforcement.sb3.optimize import optimize_structure  # noqa: F401
+    elif kind in ("discover", "grouped"):
+        from src.structure.section_grouping.discovery import (  # noqa: F401
+            SectionGroupingDiscoveryConfig,
+            build_rules_from_random_topology_samples,
+        )
+
+        if kind == "grouped":
+            from src.optimization.grouped_workflow import (  # noqa: F401
+                validate_and_repair,
+            )
+            from src.optimization.parallel_ga import ParallelGAOptimizer  # noqa: F401
+
+
 def run_optimization_job(job, params, model, existing_rules=None):
     """Run an optimization/grouping job purely from immutable inputs (thread-safe)."""
     kind, options = job["kind"], dict(job["settings"])
