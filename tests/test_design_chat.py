@@ -470,6 +470,57 @@ class DesignChatTest(unittest.TestCase):
 
     @patch("src.app.design_chat.api_key", return_value="test")
     @patch("src.app.design_chat.request_intent")
+    def test_optimization_history_keeps_multiple_runs_and_switches(self, intent, _key):
+        app = AppTest.from_file("app.py", default_timeout=30).run()
+        intent.return_value = {"action": "draft", "patch": {}}
+        app.chat_input[0].set_value("默认建模").run()
+        next(b for b in app.button if b.label == "生成模型").click().run()
+
+        def make_ga(mass):
+            return {
+                "n_evaluations": 8,
+                "time_seconds": 0.1,
+                "initial_mass": 1000,
+                "optimal_mass": mass,
+                "mass_reduction_pct": (1000 - mass) / 10,
+                "u_sigma": 0.8,
+                "u_delta": 0.9,
+                "is_feasible": True,
+                "pressure_pa": 30000,
+                "topology": {
+                    "main_beam_spacing": 0.95,
+                    "support_beam_max_spacing": 0.75,
+                    "add_support_beam": True,
+                },
+                "sections": {
+                    "FRAME-SG1": 2,
+                    "MAIN-SG1": 8,
+                    "SECONDARY-SG1": 7,
+                    "BRACE-SG1": 14,
+                },
+            }
+
+        for mass in (900, 820):
+            with patch("src.app.design_jobs.run_ungrouped_ga", return_value=make_ga(mass)):
+                intent.return_value = {"action": "job", "kind": "ga", "options": {"generations": 2}}
+                app.chat_input[0].set_value("优化").run()
+                if "running_design_job" in app.session_state:
+                    app.session_state["running_design_job"]["future"].result(timeout=5)
+                    app.run()
+
+        self.assertEqual(len(app.session_state["optimization_history"]["ga"]), 2)
+        self.assertTrue(
+            any(m.label == "优化后质量" and m.value == "820 kg" for m in app.metric)
+        )
+        app.selectbox(key="history_select_ga").select(1).run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.session_state["last_optimization_result"]["optimal_mass"], 900)
+        self.assertTrue(
+            any(m.label == "优化后质量" and m.value == "900 kg" for m in app.metric)
+        )
+
+    @patch("src.app.design_chat.api_key", return_value="test")
+    @patch("src.app.design_chat.request_intent")
     def test_generic_optimization_creates_default_job_without_llm(self, intent, _key):
         app = AppTest.from_file("app.py", default_timeout=30).run()
         self.assertEqual(

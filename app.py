@@ -38,6 +38,7 @@ from src.app.design_workspace import (
     select_view,
 )
 from src.app.grouping_page import render_grouping
+from src.app.optimization_history import record_run
 from src.app.parameter_editor import (
     calculation_patch,
     calculation_rows,
@@ -219,17 +220,18 @@ def apply_optimization_result(job, session, result, rules, log_text):
     kind = job["kind"]
     if kind in RESULT_KEYS:
         result["model_signature"] = session.model_bundle["signature"]
-        st.session_state[RESULT_KEYS[kind]] = result
-    if kind == "ga":
-        st.session_state["last_ga_optimization_log"] = log_text
-    elif kind == "recommend":
-        st.session_state["last_rl_optimization_log"] = log_text
+        record_run(kind, result, log_text, settings=job["settings"])
     elif kind in ("discover", "grouped"):
         session.grouping.ruleset = rules
         session.grouping.discovery_signature = session.model_bundle["signature"]
         session.grouping.discovery_pressure_pa = job["settings"]["pressure_kpa"] * 1000
-        session.grouping.optimization_result = result
-        session.grouping.optimization_log = log_text if kind == "grouped" else ""
+        if kind == "grouped":
+            record_run(kind, result, log_text, settings=job["settings"])
+            session.grouping.optimization_result = result
+            session.grouping.optimization_log = log_text
+        else:
+            session.grouping.optimization_result = result
+            session.grouping.optimization_log = ""
     sync_job(job, session.analysis)
 
 

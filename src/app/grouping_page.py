@@ -7,6 +7,7 @@ from io import StringIO
 import streamlit as st
 
 from src.app.design_jobs import discover_groups, run_grouped
+from src.app.optimization_history import record_run, render_history_bar
 from src.app.section_grouping_visualization import build_section_grouping_figure
 from src.app.workspace_state import GROUP_COUNTS
 from src.optimization.grouped_workflow import section_result_rows
@@ -227,10 +228,6 @@ def render_grouping_workflow(session, pressure_kpa):
         )
         with st.expander("运行日志", expanded=False):
             log_box = st.empty()
-            if log := grouping.optimization_log:
-                log_box.code(_format_log(log[-12000:]))
-            else:
-                log_box.caption("暂无运行日志。")
         if run_optimization:
             log_buffer = StreamlitLogBuffer(log_box)
             with st.spinner("正在执行分组迭代优化与有限元校核..."):
@@ -246,9 +243,30 @@ def render_grouping_workflow(session, pressure_kpa):
                         seed=int(ga_seed),
                     )
             grouping.optimization_log = log_buffer.getvalue()
+            record_run(
+                "grouped",
+                grouping.optimization_result,
+                grouping.optimization_log,
+                settings={
+                    "pressure_kpa": float(pressure_kpa),
+                    "eval_mode": eval_mode,
+                    "generations": int(generations),
+                    "pop_size": int(pop_size),
+                    "seed": int(ga_seed),
+                },
+            )
             st.success("分组优化与有限元校核完成。")
 
-    result = grouping.optimization_result
+    selected_grouped = render_history_bar("grouped", grouping=grouping)
+    if log := (
+        selected_grouped["log"] if selected_grouped else grouping.optimization_log
+    ):
+        log_box.code(_format_log(log[-12000:]))
+    else:
+        log_box.caption("暂无运行日志。")
+    result = (
+        selected_grouped["result"] if selected_grouped else grouping.optimization_result
+    )
     if result is None:
         return
 

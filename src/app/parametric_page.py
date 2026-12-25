@@ -12,7 +12,9 @@ from src.app.design_jobs import (
     run_ungrouped_ga,
 )
 from src.app.model_visualization import build_structure_figure
+from src.app.optimization_history import record_run, render_history_bar
 from src.app.parametric_helpers import build_engineering_preview, hydrate_defaults
+from src.app.workspace_state import sync_model
 from src.structure.enums import BeamType
 from src.structure.section_assignment import BEAM_SECTION_TYPES
 from src.structure.section_library import SectionLibrary, SectionType
@@ -240,16 +242,21 @@ def render_model_and_optimization(
         text = text.replace("Loaded surrogate model from", "评估模型来源")
         return text
 
-    def store_optimization(key, result, log):
-        log_key = (
-            "last_ga_optimization_log"
-            if key == "last_optimization_result"
-            else "last_rl_optimization_log"
-        )
-        st.session_state[key] = result
-        st.session_state[log_key] = log
+    def store_optimization(key, result, log, settings=None):
+        kind = "ga" if key == "last_optimization_result" else "recommend"
+        record_run(kind, result, log, settings=settings)
         st.session_state["pending_optimization_update"] = optimized_parameters(result)
         st.session_state["pending_result_binding"] = key
+
+    def adopt_history_entry(entry):
+        draft = prepare_draft(
+            optimized_parameters(entry["result"]), defaults, section_library
+        )
+        new_model = build_draft_model(draft, section_library)
+        session.set_model_bundle(new_model.params, new_model, section_library)
+        sync_model(draft)
+        entry["result"]["model_signature"] = session.model_bundle["signature"]
+        st.rerun()
 
     def topology_result_rows(topology):
         labels = {
@@ -349,14 +356,6 @@ def render_model_and_optimization(
         summary_box = st.empty()
         with st.expander("运行日志", expanded=False):
             log_box = st.empty()
-            if st.session_state.get("last_ga_optimization_log"):
-                log_box.code(
-                    format_optimization_log(
-                        st.session_state["last_ga_optimization_log"][-12000:]
-                    )
-                )
-            else:
-                log_box.caption("暂无运行日志。")
 
         if run_optimization:
             pressure_pa = float(opt_pressure_kpa) * 1000.0
@@ -374,12 +373,34 @@ def render_model_and_optimization(
                         seed=int(opt_seed),
                     )
             store_optimization(
-                "last_optimization_result", result, log_buffer.render_text()
+                "last_optimization_result",
+                result,
+                log_buffer.render_text(),
+                settings={
+                    "pressure_kpa": float(opt_pressure_kpa),
+                    "eval_mode": opt_eval_mode,
+                    "generations": int(opt_generations),
+                    "pop_size": int(opt_pop_size),
+                    "seed": int(opt_seed),
+                },
             )
             summary_box.success("优化完成，页面参数已更新为最优方案。")
             st.rerun()
 
-        last_result = st.session_state.get("last_optimization_result")
+        selected_ga = render_history_bar("ga", on_adopt=adopt_history_entry)
+        if ga_log := (
+            selected_ga["log"]
+            if selected_ga
+            else st.session_state.get("last_ga_optimization_log")
+        ):
+            log_box.code(format_optimization_log(ga_log[-12000:]))
+        else:
+            log_box.caption("暂无运行日志。")
+        last_result = (
+            selected_ga["result"]
+            if selected_ga
+            else st.session_state.get("last_optimization_result")
+        )
         if last_result:
             st.markdown("#### 最近一次迭代优化结果")
             r_col1, r_col2, r_col3, r_col4 = st.columns(4)
@@ -452,14 +473,6 @@ def render_model_and_optimization(
         rl_summary_box = st.empty()
         with st.expander("运行日志", expanded=False):
             rl_log_box = st.empty()
-            if st.session_state.get("last_rl_optimization_log"):
-                rl_log_box.code(
-                    format_optimization_log(
-                        st.session_state["last_rl_optimization_log"][-12000:]
-                    )
-                )
-            else:
-                rl_log_box.caption("暂无运行日志。")
 
         if run_rl:
             pressure_pa = float(rl_pressure_kpa) * 1000.0
@@ -476,12 +489,33 @@ def render_model_and_optimization(
                         seed=int(rl_seed),
                     )
             store_optimization(
-                "last_rl_optimization_result", result, log_buffer.render_text()
+                "last_rl_optimization_result",
+                result,
+                log_buffer.render_text(),
+                settings={
+                    "pressure_kpa": float(rl_pressure_kpa),
+                    "eval_mode": rl_eval_mode,
+                    "max_steps": int(rl_max_steps),
+                    "seed": int(rl_seed),
+                },
             )
             rl_summary_box.success("推荐完成，页面参数已更新为校核后的推荐方案。")
             st.rerun()
 
-        last_rl_result = st.session_state.get("last_rl_optimization_result")
+        selected_rl = render_history_bar("recommend", on_adopt=adopt_history_entry)
+        if rl_log := (
+            selected_rl["log"]
+            if selected_rl
+            else st.session_state.get("last_rl_optimization_log")
+        ):
+            rl_log_box.code(format_optimization_log(rl_log[-12000:]))
+        else:
+            rl_log_box.caption("暂无运行日志。")
+        last_rl_result = (
+            selected_rl["result"]
+            if selected_rl
+            else st.session_state.get("last_rl_optimization_result")
+        )
         if last_rl_result:
             st.markdown("#### 策略推荐最优结果")
             r_col1, r_col2, r_col3, r_col4, r_col5 = st.columns(5)
