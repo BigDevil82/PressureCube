@@ -19,42 +19,41 @@ from src.structure.section_library import SectionLibrary, SectionType
 
 
 def _render_model_controls(defaults, section_library):
+    for k, value in (
+        ("L", float(defaults["L"])),
+        ("W", float(defaults["W"])),
+        ("H", float(defaults["H"])),
+        ("beam_spacing", min(max(float(defaults["beam_spacing"]), 0.5), 1.5)),
+        ("support_beam_max_spacing", float(defaults["support_beam_max_spacing"])),
+        ("add_brace", bool(defaults["add_brace"])),
+        ("frame_idx", int(defaults["frame_idx"])),
+        ("main_idx", int(defaults["main_idx"])),
+        ("sec_idx", int(defaults["sec_idx"])),
+        ("brace_idx", int(defaults["brace_idx"])),
+        ("show_plates", True),
+        ("show_nodes", False),
+    ):
+        st.session_state.setdefault(k, value)
+    st.session_state["beam_spacing"] = min(
+        max(float(st.session_state["beam_spacing"]), 0.5), 1.5
+    )
+
     with st.container(border=True, key="embedded_model_controls"):
         geom_col, topo_col, win_col, sec_col = st.columns(4, gap="medium")
 
         with geom_col:
             st.markdown("**几何尺寸**")
-            length = st.slider(
-                "舱体长度 (m)", 7.2, 12.0, float(defaults["L"]), 0.1, key="L"
-            )
-            width = st.number_input(
-                "舱体宽度 (m)", value=float(defaults["W"]), step=0.1, key="W"
-            )
-            height = st.number_input(
-                "舱体高度 (m)", value=float(defaults["H"]), step=0.1, key="H"
-            )
+            length = st.slider("舱体长度 (m)", 7.2, 12.0, step=0.1, key="L")
+            width = st.number_input("舱体宽度 (m)", step=0.1, key="W")
+            height = st.number_input("舱体高度 (m)", step=0.1, key="H")
 
         with topo_col:
             st.markdown("**拓扑布置**")
-            beam_spacing = st.slider(
-                "主梁间距 (m)",
-                0.5,
-                1.5,
-                min(max(float(defaults["beam_spacing"]), 0.5), 1.5),
-                0.05,
-                key="beam_spacing",
-            )
+            beam_spacing = st.slider("主梁间距 (m)", 0.5, 1.5, step=0.05, key="beam_spacing")
             support_beam_max_spacing = st.slider(
-                "支撑梁最大间距 (m)",
-                0.3,
-                1.5,
-                float(defaults["support_beam_max_spacing"]),
-                0.05,
-                key="support_beam_max_spacing",
+                "支撑梁最大间距 (m)", 0.3, 1.5, step=0.05, key="support_beam_max_spacing"
             )
-            add_brace = st.checkbox(
-                "添加支撑梁 (Brace)", value=defaults["add_brace"], key="add_brace"
-            )
+            add_brace = st.checkbox("添加支撑梁 (Brace)", key="add_brace")
 
         preview_engine = build_engineering_preview(
             length, width, height, beam_spacing, add_brace, support_beam_max_spacing
@@ -63,32 +62,27 @@ def _render_model_controls(defaults, section_library):
         right_span_options = list(
             range(len(sorted(preview_engine.secondary_x_locs)) + 1)
         )
+        for key, valid in (
+            ("front_spans", main_span_options),
+            ("back_spans", main_span_options),
+            ("right_spans", right_span_options),
+        ):
+            st.session_state[key] = [
+                idx
+                for idx in st.session_state.get(key, defaults[key])
+                if idx in valid
+            ]
 
         with win_col:
             st.markdown("**立面开窗**")
             front_spans = st.multiselect(
-                "前立面窗户 spans",
-                options=main_span_options,
-                default=[
-                    idx for idx in defaults["front_spans"] if idx in main_span_options
-                ],
-                key="front_spans",
+                "前立面窗户 spans", options=main_span_options, key="front_spans"
             )
             back_spans = st.multiselect(
-                "后立面窗户 spans",
-                options=main_span_options,
-                default=[
-                    idx for idx in defaults["back_spans"] if idx in main_span_options
-                ],
-                key="back_spans",
+                "后立面窗户 spans", options=main_span_options, key="back_spans"
             )
             right_spans = st.multiselect(
-                "右立面窗户 spans",
-                options=right_span_options,
-                default=[
-                    idx for idx in defaults["right_spans"] if idx in right_span_options
-                ],
-                key="right_spans",
+                "右立面窗户 spans", options=right_span_options, key="right_spans"
             )
 
         with sec_col:
@@ -102,28 +96,24 @@ def _render_model_controls(defaults, section_library):
                 "边框梁 (Frame)",
                 range(len(box_sections)),
                 format_func=lambda i: f"{i}: {box_sections[i].name}",
-                index=defaults["frame_idx"],
                 key="frame_idx",
             )
             main_idx = st.selectbox(
                 "主梁 (Main)",
                 range(len(h_main_sections)),
                 format_func=lambda i: f"{i}: {h_main_sections[i].name}",
-                index=defaults["main_idx"],
                 key="main_idx",
             )
             sec_idx = st.selectbox(
                 "次梁 (Secondary)",
                 range(len(h_sec_sections)),
                 format_func=lambda i: f"{i}: {h_sec_sections[i].name}",
-                index=defaults["sec_idx"],
                 key="sec_idx",
             )
             brace_idx = st.selectbox(
                 "支撑梁 (Brace)",
                 range(len(channel_sections)),
                 format_func=lambda i: f"{i}: {channel_sections[i].name}",
-                index=defaults["brace_idx"],
                 key="brace_idx",
             )
 
@@ -131,12 +121,8 @@ def _render_model_controls(defaults, section_library):
         plate_col, node_col, _, btn_col = st.columns(
             [1, 1, 2, 1.2], vertical_alignment="center"
         )
-        show_plates = plate_col.checkbox(
-            "显示蒙皮 (Plates)", value=True, key="show_plates"
-        )
-        show_nodes = node_col.checkbox(
-            "显示节点 (Nodes)", value=False, key="show_nodes"
-        )
+        show_plates = plate_col.checkbox("显示蒙皮 (Plates)", key="show_plates")
+        show_nodes = node_col.checkbox("显示节点 (Nodes)", key="show_nodes")
         generate = btn_col.button(
             "生成 / 更新模型",
             key="manual_generate_model",
@@ -311,14 +297,21 @@ def render_model_and_optimization(
     )
 
     with ga_tab:
+        for k, value in (
+            ("opt_pressure_kpa", float(session.analysis.pressure_pa) / 1000.0),
+            ("opt_eval_mode", "fea"),
+            ("opt_mesh_size", 0.5),
+            ("opt_pop_size", 32),
+            ("opt_generations", 10),
+            ("opt_n_jobs", 4),
+            ("opt_seed", 42),
+        ):
+            st.session_state.setdefault(k, value)
         with st.expander("优化参数", expanded=True):
             opt_col1, opt_col2, opt_col3 = st.columns(3)
             with opt_col1:
                 opt_pressure_kpa = st.number_input(
-                    "内压大小 (kPa)",
-                    value=float(session.analysis.pressure_pa) / 1000.0,
-                    step=1.0,
-                    key="opt_pressure_kpa",
+                    "内压大小 (kPa)", step=1.0, key="opt_pressure_kpa"
                 )
                 opt_eval_mode = st.selectbox(
                     "评估方式",
@@ -329,41 +322,25 @@ def render_model_and_optimization(
                     key="opt_eval_mode",
                 )
                 opt_mesh_size = st.slider(
-                    "有限元网格大小 (m)", 0.1, 1.0, 0.5, 0.05, key="opt_mesh_size"
+                    "有限元网格大小 (m)", 0.1, 1.0, step=0.05, key="opt_mesh_size"
                 )
             with opt_col2:
                 opt_pop_size = st.number_input(
                     "候选方案规模",
                     min_value=8,
                     max_value=256,
-                    value=32,
                     step=8,
                     key="opt_pop_size",
                 )
                 opt_generations = st.number_input(
-                    "优化轮次",
-                    min_value=1,
-                    max_value=100,
-                    value=10,
-                    step=1,
-                    key="opt_generations",
+                    "优化轮次", min_value=1, max_value=100, step=1, key="opt_generations"
                 )
             with opt_col3:
                 opt_n_jobs = st.number_input(
-                    "并行进程数",
-                    min_value=1,
-                    max_value=32,
-                    value=4,
-                    step=1,
-                    key="opt_n_jobs",
+                    "并行进程数", min_value=1, max_value=32, step=1, key="opt_n_jobs"
                 )
                 opt_seed = st.number_input(
-                    "随机种子",
-                    min_value=0,
-                    max_value=999999,
-                    value=42,
-                    step=1,
-                    key="opt_seed",
+                    "随机种子", min_value=0, max_value=999999, step=1, key="opt_seed"
                 )
 
         run_optimization = st.button(
@@ -436,14 +413,19 @@ def render_model_and_optimization(
                 )
 
     with rl_tab:
+        for k, value in (
+            ("rl_pressure_kpa", float(session.analysis.pressure_pa) / 1000.0),
+            ("rl_eval_mode", "fea"),
+            ("rl_max_steps", 30),
+            ("rl_seed", 42),
+            ("rl_fea_mesh_size", 0.5),
+        ):
+            st.session_state.setdefault(k, value)
         with st.expander("推荐参数", expanded=True):
             rl_col1, rl_col2 = st.columns(2)
             with rl_col1:
                 rl_pressure_kpa = st.number_input(
-                    "内压大小 (kPa)",
-                    value=float(session.analysis.pressure_pa) / 1000.0,
-                    step=1.0,
-                    key="rl_pressure_kpa",
+                    "内压大小 (kPa)", step=1.0, key="rl_pressure_kpa"
                 )
                 rl_eval_mode = st.selectbox(
                     "评估方式",
@@ -454,24 +436,14 @@ def render_model_and_optimization(
                     key="rl_eval_mode",
                 )
                 rl_max_steps = st.number_input(
-                    "推荐步数",
-                    min_value=1,
-                    max_value=100,
-                    value=30,
-                    step=1,
-                    key="rl_max_steps",
+                    "推荐步数", min_value=1, max_value=100, step=1, key="rl_max_steps"
                 )
             with rl_col2:
                 rl_seed = st.number_input(
-                    "随机种子",
-                    min_value=0,
-                    max_value=999999,
-                    value=42,
-                    step=1,
-                    key="rl_seed",
+                    "随机种子", min_value=0, max_value=999999, step=1, key="rl_seed"
                 )
                 rl_fea_mesh_size = st.slider(
-                    "校核网格大小 (m)", 0.1, 1.0, 0.5, 0.05, key="rl_fea_mesh_size"
+                    "校核网格大小 (m)", 0.1, 1.0, step=0.05, key="rl_fea_mesh_size"
                 )
 
         run_rl = st.button(

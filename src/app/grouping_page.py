@@ -21,6 +21,9 @@ def render_grouping(session):
         return
 
     params, model = session.params, session.model
+    st.session_state.setdefault(
+        "group_pressure_kpa", float(session.analysis.pressure_pa) / 1000.0
+    )
     with st.container(border=True, key="embedded_grouping_controls"):
         c_dim, c_mass, c_spacing, c_brace, c_press = st.columns(
             [1.4, 1.0, 0.9, 0.8, 1.1], gap="medium", vertical_alignment="bottom"
@@ -34,7 +37,6 @@ def render_grouping(session):
         pressure_kpa = c_press.number_input(
             "设计内压 (kPa)",
             min_value=0.0,
-            value=float(session.analysis.pressure_pa) / 1000.0,
             step=1.0,
             key="group_pressure_kpa",
         )
@@ -106,26 +108,33 @@ def render_grouping_workflow(session, pressure_kpa):
         )
 
         with st.expander("规则发现参数", expanded=grouping.ruleset is None):
+            for key, default in zip(GROUP_COUNTS, (1, 2, 2, 2)):
+                st.session_state.setdefault(key, default)
+            for key, default in (
+                ("group_samples", 24),
+                ("group_discovery_jobs", 8),
+                ("group_discovery_seed", 42),
+            ):
+                st.session_state.setdefault(key, default)
             group_cols = st.columns(4)
             group_counts = [
-                col.slider(label, 1, 3, default, key=key)
-                for col, label, default, key in zip(
+                col.slider(label, 1, 3, key=key)
+                for col, label, key in zip(
                     group_cols,
                     ("框架梁组数", "主梁组数", "次梁组数", "支撑梁组数"),
-                    (1, 2, 2, 2),
                     GROUP_COUNTS,
                 )
             ]
 
             sample_cols = st.columns(3)
             n_samples = sample_cols[0].number_input(
-                "代表模型数量", 2, 50, 24, 1, key="group_samples"
+                "代表模型数量", 2, 50, step=1, key="group_samples"
             )
             discovery_jobs = sample_cols[1].number_input(
-                "并行进程数", 1, 16, 8, 1, key="group_discovery_jobs"
+                "并行进程数", 1, 16, step=1, key="group_discovery_jobs"
             )
             discovery_seed = sample_cols[2].number_input(
-                "随机种子", 0, 999999, 42, 1, key="group_discovery_seed"
+                "随机种子", 0, 999999, step=1, key="group_discovery_seed"
             )
 
         run_discovery = st.button("运行离线分组", type="primary", width="stretch")
@@ -182,6 +191,14 @@ def render_grouping_workflow(session, pressure_kpa):
     with st.container(border=True):
         st.markdown("#### 2. 分组截面与拓扑迭代优化")
         with st.expander("优化参数", expanded=grouping.optimization_result is None):
+            for key, default in (
+                ("group_eval_mode", "fea"),
+                ("group_pop_size", 32),
+                ("group_generations", 10),
+                ("group_ga_jobs", 4),
+                ("group_ga_seed", 42),
+            ):
+                st.session_state.setdefault(key, default)
             ga_cols = st.columns(5)
             eval_mode = ga_cols[0].selectbox(
                 "评估方式",
@@ -190,16 +207,16 @@ def render_grouping_workflow(session, pressure_kpa):
                 key="group_eval_mode",
             )
             pop_size = ga_cols[1].number_input(
-                "候选方案规模", 8, 256, 32, 8, key="group_pop_size"
+                "候选方案规模", 8, 256, step=8, key="group_pop_size"
             )
             generations = ga_cols[2].number_input(
-                "优化轮次", 1, 100, 10, 1, key="group_generations"
+                "优化轮次", 1, 100, step=1, key="group_generations"
             )
             ga_jobs = ga_cols[3].number_input(
-                "并行进程数", 1, 16, 4, 1, key="group_ga_jobs"
+                "并行进程数", 1, 16, step=1, key="group_ga_jobs"
             )
             ga_seed = ga_cols[4].number_input(
-                "随机种子", 0, 999999, 42, 1, key="group_ga_seed"
+                "随机种子", 0, 999999, step=1, key="group_ga_seed"
             )
 
         run_optimization = st.button(
