@@ -264,6 +264,43 @@ def build_pending(session, library):
     return "模型已生成。可以继续用对话运行分析与优化。"
 
 
+def save_api_key():
+    st.session_state["user_deepseek_api_key"] = (
+        st.session_state.get("api_key_input", "").strip().strip("\"'")
+    )
+
+
+def clear_api_key():
+    st.session_state.pop("user_deepseek_api_key", None)
+    st.session_state["api_key_input"] = ""
+
+
+def render_api_key_config(user_key, server_key):
+    with st.popover(":material/key:", help="配置 DeepSeek API Key"):
+        st.markdown("**DeepSeek API Key**")
+        if user_key:
+            st.caption("当前使用您填写的密钥。")
+        elif server_key:
+            st.caption("当前使用服务端密钥，也可填入自己的密钥覆盖。")
+        else:
+            st.caption("未配置服务端密钥，请填入您的密钥以启用对话。")
+        st.caption("仅保存在当前浏览器会话中，不会写入服务器或代码仓库。")
+        st.session_state.setdefault("api_key_input", user_key)
+        with st.form("api_key_form", border=False):
+            st.text_input(
+                "API Key",
+                type="password",
+                placeholder="sk-...",
+                key="api_key_input",
+                label_visibility="collapsed",
+            )
+            with st.container(horizontal=True, horizontal_alignment="distribute"):
+                st.form_submit_button("保存", type="primary", on_click=save_api_key)
+                st.form_submit_button(
+                    "清除", on_click=clear_api_key, disabled=not user_key
+                )
+
+
 def queue_message():
     if question := st.session_state.get("design_input", "").strip():
         st.session_state["queued_design_message"] = question
@@ -389,7 +426,9 @@ base = draft or defaults
 model_info = model_summary(session)
 analysis_info = analysis_summary(session.analysis)
 optimization_info = optimization_summary(session)
-key = api_key()
+server_key = api_key()
+user_key = st.session_state.get("user_deepseek_api_key", "").strip()
+key = user_key or server_key
 
 st.title("增压舱设计工作台")
 question = st.session_state.pop("queued_design_message", None)
@@ -411,19 +450,26 @@ with chat_col:
         vertical_alignment="center",
     ):
         st.subheader("设计对话", width="content")
-        st.button(
-            ":material/add:",
-            key="new_conversation",
-            help="新对话",
-            on_click=queue_action,
-            args=("reset",),
-            disabled=not (
-                history
-                or question
-                or st.session_state.get("design_draft")
-                or st.session_state.get("design_job")
-            ),
-        )
+        with st.container(
+            horizontal=True,
+            vertical_alignment="center",
+            width="content",
+            gap="small",
+        ):
+            render_api_key_config(user_key, server_key)
+            st.button(
+                ":material/add:",
+                key="new_conversation",
+                help="新对话",
+                on_click=queue_action,
+                args=("reset",),
+                disabled=not (
+                    history
+                    or question
+                    or st.session_state.get("design_draft")
+                    or st.session_state.get("design_job")
+                ),
+            )
 
     with st.container(height=PANEL_HEIGHT, border=True, key="conversation"):
         if not history and not question:
@@ -478,7 +524,10 @@ with chat_col:
                 history.append({"role": "assistant", "content": answer})
                 st.markdown(answer)
     if not key:
-        st.warning("未配置 DeepSeek 密钥；参数化建模、分析和优化仍可使用。")
+        st.warning(
+            "未配置 DeepSeek 密钥：请点击上方「设计对话」右侧的密钥图标填入 API Key 后使用对话；"
+            "参数化建模、分析和优化仍可直接使用。"
+        )
 
 draft = st.session_state.get("design_draft")
 pending_job = st.session_state.get("design_job")
@@ -503,7 +552,9 @@ with st.container(key="results_workspace"):
             render_grouping(session)
 
 st.chat_input(
-    "描述模型、运行分析或优化、查询结果",
+    "描述模型、运行分析或优化、查询结果"
+    if key
+    else "请先点击「设计对话」右上角密钥图标配置 DeepSeek API Key",
     key="design_input",
     disabled=not key,
     max_chars=2000,

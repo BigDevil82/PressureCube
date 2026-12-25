@@ -369,6 +369,31 @@ class DesignChatTest(unittest.TestCase):
         self.assertFalse(app.exception)
         self.assertFalse(app.session_state["app_analysis_state"].analysis_done)
 
+    @patch("src.app.design_chat.api_key", return_value="")
+    @patch("src.app.design_chat.request_intent")
+    def test_user_can_configure_and_clear_api_key_in_session(self, intent, _key):
+        intent.return_value = {"action": "answer", "text": "已连接。"}
+        app = AppTest.from_file("app.py", default_timeout=30).run()
+        self.assertFalse(app.exception)
+        self.assertTrue(app.chat_input[0].disabled)
+        self.assertTrue(any("密钥图标" in w.value for w in app.warning))
+
+        app.text_input(key="api_key_input").set_value("  'sk-user-test'  ")
+        next(b for b in app.button if b.label == "保存").click().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.chat_input[0].disabled)
+        self.assertEqual(app.session_state["user_deepseek_api_key"], "sk-user-test")
+
+        app.chat_input[0].set_value("你好").run()
+        self.assertFalse(app.exception)
+        self.assertEqual(intent.call_args.args[2], "sk-user-test")
+        self.assertNotIn("sk-user-test", str(intent.call_args.args[1]))
+
+        next(b for b in app.button if b.label == "清除").click().run()
+        self.assertFalse(app.exception)
+        self.assertTrue(app.chat_input[0].disabled)
+        self.assertNotIn("user_deepseek_api_key", app.session_state)
+
     @patch("src.app.design_chat.api_key", return_value="test")
     @patch("src.app.design_chat.request_intent")
     def test_generic_optimization_creates_default_job_without_llm(self, intent, _key):
