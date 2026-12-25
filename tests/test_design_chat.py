@@ -99,12 +99,40 @@ class DesignChatTest(unittest.TestCase):
             "options": {"pressure_kpa": 30},
         }
         app.chat_input[0].set_value("做静力分析").run()
-        app.text_input(key="edit_job_2_0").set_value("25")
+        self.assertFalse(app.exception)
+        self.assertEqual(
+            app.session_state["app_analysis_state"].result_settings["pressure_pa"],
+            30000,
+        )
+
+    @patch("src.app.design_chat.api_key", return_value="test")
+    @patch("src.app.design_chat.request_intent")
+    def test_no_model_job_allows_editing_job_table_before_confirm(self, intent, _key):
+        intent.return_value = {
+            "action": "job",
+            "kind": "static",
+            "options": {"pressure_kpa": 30},
+        }
+        app = AppTest.from_file("app.py", default_timeout=30).run()
+        app.chat_input[0].set_value("做静力分析").run()
+        app.text_input(key="edit_job_1_0").set_value("25")
         next(b for b in app.button if b.label == "确认运行").click().run()
         self.assertFalse(app.exception)
         self.assertEqual(
             app.session_state["app_analysis_state"].result_settings["pressure_pa"],
             25000,
+        )
+
+    @patch("src.app.design_chat.api_key", return_value="test")
+    @patch("src.app.design_chat.request_intent")
+    def test_plain_fea_phrase_routes_to_analysis_tab_without_llm(self, intent, _key):
+        app = AppTest.from_file("app.py", default_timeout=30).run()
+        app.chat_input[0].set_value("用当前参数算一下有限元").run()
+        self.assertFalse(app.exception)
+        intent.assert_not_called()
+        self.assertEqual(app.session_state["design_job"]["kind"], "static")
+        self.assertEqual(
+            app.session_state["workspace_tab_selection"], ("有限元模型", None)
         )
 
     def test_editable_tables_convert_cells_to_validated_parameters(self):
@@ -221,7 +249,12 @@ class DesignChatTest(unittest.TestCase):
             self.assertFalse(app.exception)
 
         say("建模", {"action": "draft", "patch": {"L": 8.0}})
+        self.assertFalse(app.session_state["app_model_bundle"])
+        say("试图自动确认", {"action": "confirm"})
+        self.assertFalse(app.session_state["app_model_bundle"])
         say("确认生成")
+        self.assertEqual(app.session_state["app_model_bundle"]["params"].length, 8.0)
+
         say(
             "做使用组合静力",
             {
@@ -230,10 +263,6 @@ class DesignChatTest(unittest.TestCase):
                 "options": {"load_case": "service", "pressure_kpa": 25},
             },
         )
-        self.assertFalse(app.session_state["app_analysis_state"].analysis_done)
-        say("试图自动确认", {"action": "confirm"})
-        self.assertFalse(app.session_state["app_analysis_state"].analysis_done)
-        say("确认运行")
         self.assertEqual(
             app.session_state["app_analysis_state"].result_settings["pressure_pa"],
             25000,
@@ -254,7 +283,6 @@ class DesignChatTest(unittest.TestCase):
             "算前两阶模态",
             {"action": "job", "kind": "modal", "options": {"num_modes": 2}},
         )
-        say("确认运行")
         self.assertEqual(
             len(app.session_state["app_analysis_state"].modal_results.frequencies_hz), 2
         )
@@ -288,8 +316,9 @@ class DesignChatTest(unittest.TestCase):
                 "用代理模型优化两轮",
                 {"action": "job", "kind": "ga", "options": {"generations": 2}},
             )
-            run.assert_not_called()
-            next(b for b in app.button if b.label == "确认运行").click().run()
+            if "running_design_job" in app.session_state:
+                app.session_state["running_design_job"]["future"].result(timeout=5)
+                app.run()
             self.assertFalse(app.exception)
             self.assertEqual(run.call_args.kwargs["generations"], 2)
         self.assertEqual(

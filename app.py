@@ -1,16 +1,20 @@
-from contextlib import redirect_stdout
-from io import StringIO
+from concurrent.futures import ThreadPoolExecutor
+import time
 
 import streamlit as st
+import streamlit.components.v1 as components
 from jsonschema import ValidationError
 
 from src.app.analysis_page import render_analysis
 from src.app.chat_jobs import (
+    ASYNC_KINDS,
     FIELDS,
     RESULT_KEYS,
+    describe_job_settings,
     execute_job,
     optimization_model,
     prepare_job,
+    run_optimization_job,
 )
 from src.app.chat_jobs import LABELS as JOB_LABELS
 from src.app.design_chat import (
@@ -58,7 +62,7 @@ st.set_page_config(layout="wide", page_title="增压舱设计工作台")
 st.markdown(
     """
 <style>
-.block-container { padding-top: 1.5rem; padding-bottom: 1.5rem; }
+.block-container { padding-top: 3.75rem; padding-bottom: 1.5rem; }
 [data-testid="stMetricValue"] { font-size: 1.25rem; }
 [data-testid="stMetricLabel"] p { font-size: 0.85rem; }
 [data-testid="stChatMessage"] { overflow-wrap: anywhere; }
@@ -208,6 +212,92 @@ def adopt_result(session, kind):
     return "已采用通过校核的优化方案。当前模型的分析结果需要重新计算。"
 
 
+def apply_optimization_result(job, session, result, rules, log_text):
+    kind = job["kind"]
+    if kind in RESULT_KEYS:
+        result["model_signature"] = session.model_bundle["signature"]
+        st.session_state[RESULT_KEYS[kind]] = result
+    if kind == "ga":
+        st.session_state["last_ga_optimization_log"] = log_text
+    elif kind == "recommend":
+        st.session_state["last_rl_optimization_log"] = log_text
+    elif kind in ("discover", "grouped"):
+        session.grouping.ruleset = rules
+        session.grouping.discovery_signature = session.model_bundle["signature"]
+        session.grouping.discovery_pressure_pa = job["settings"]["pressure_kpa"] * 1000
+        session.grouping.optimization_result = result
+        session.grouping.optimization_log = log_text if kind == "grouped" else ""
+    sync_job(job, session.analysis)
+
+
+def start_optimization_job(job, session):
+    if st.session_state.get("running_design_job"):
+        return "当前已有优化任务正在运行，请等待完成后再发起新任务。"
+    # Capture inputs on main thread so worker never touches Streamlit state.
+    params, model = session.params, session.model
+    existing_rules = session.grouping.ruleset
+    executor = ThreadPoolExecutor(max_workers=1)
+    future = executor.submit(run_optimization_job, job, params, model, existing_rules)
+    st.session_state["running_design_job"] = {
+        "job": job,
+        "executor": executor,
+        "future": future,
+        "started_at": time.monotonic(),
+    }
+    return (
+        f"已开始{JOB_LABELS[job['kind']]}（{describe_job_settings(job)}）。"
+        "运行期间页面不会变灰，你可以继续查看或切换下方页签。"
+    )
+
+
+def run_job_now(job, session):
+    kind = job["kind"]
+    if kind in ASYNC_KINDS:
+        return start_optimization_job(job, session)
+    with st.spinner(f"正在运行{JOB_LABELS[kind]}…"):
+        execute_job(job, session)
+    sync_job(job, session.analysis)
+    return (
+        f"已完成{JOB_LABELS[kind]}（{describe_job_settings(job)}），"
+        "结果已显示在「有限元模型」页签。"
+    )
+
+
+@st.fragment(run_every="1s")
+def render_running_job(session, history):
+    running = st.session_state.get("running_design_job")
+    if not running:
+        return
+    job, future = running["job"], running["future"]
+    kind = job["kind"]
+    if not future.done():
+        elapsed = int(time.monotonic() - running["started_at"])
+        st.status(
+            f"正在运行{JOB_LABELS[kind]}（已用时 {elapsed}s）…可继续操作下方页签",
+            state="running",
+            expanded=False,
+        )
+        return
+    running["executor"].shutdown(wait=False)
+    st.session_state.pop("running_design_job", None)
+    try:
+        if job["signature"] != session.model_bundle.get("signature"):
+            raise ValueError("运行期间当前模型已变化，未应用旧任务结果。")
+        result, rules, log_text = future.result()
+        apply_optimization_result(job, session, result, rules, log_text)
+        history.append(
+            {
+                "role": "assistant",
+                "content": f"{JOB_LABELS[kind]}完成，结果已显示在工作区。",
+            }
+        )
+    except Exception as exc:  # noqa: BLE001 - optimizer failures are shown in chat
+        history.append(
+            {"role": "assistant", "content": f"{JOB_LABELS[kind]}未完成：{exc}"}
+        )
+    st.rerun()
+
+
 def run_pending(session, library):
     pending = st.session_state["design_job"]
     if pending["signature"] != session.model_bundle.get("signature"):
@@ -220,36 +310,17 @@ def run_pending(session, library):
         patch = model_patch(initial, read_edits("initial"), section_catalog(library))
         job["initial_model"] = prepare_draft(patch, initial, library)
     st.session_state.pop("design_job")
-    kind = job["kind"]
-    log = StringIO()
-    with st.status(f"正在运行{JOB_LABELS[kind]}…", expanded=False) as status:
-        try:
-            if initial := job.get("initial_model"):
-                if session.has_model():
-                    raise ValueError("当前模型已变化，请重新提出计算任务。")
-                model = build_draft_model(initial, library)
-                session.set_model_bundle(model.params, model, library)
-                sync_model(initial)
-                job["signature"] = session.model_bundle["signature"]
-            with redirect_stdout(log):
-                result = execute_job(job, session)
-            if kind in RESULT_KEYS:
-                result["model_signature"] = session.model_bundle["signature"]
-                st.session_state[RESULT_KEYS[kind]] = result
-            if kind == "ga":
-                st.session_state["last_ga_optimization_log"] = log.getvalue()[-12000:]
-            elif kind == "recommend":
-                st.session_state["last_rl_optimization_log"] = log.getvalue()[-12000:]
-            elif kind in ("discover", "grouped"):
-                session.grouping.optimization_log = (
-                    log.getvalue()[-12000:] if kind == "grouped" else ""
-                )
-            sync_job(job, session.analysis)
-            status.update(label=f"{JOB_LABELS[kind]}完成", state="complete")
-            return f"{JOB_LABELS[kind]}完成，结果已显示在工作区。"
-        except Exception as exc:  # noqa: BLE001 - solver and optimizer failures are shown in the session
-            status.update(label=f"{JOB_LABELS[kind]}未完成", state="error")
-            return f"{JOB_LABELS[kind]}未完成：{exc}"
+    try:
+        if initial := job.get("initial_model"):
+            if session.has_model():
+                raise ValueError("当前模型已变化，请重新提出计算任务。")
+            model = build_draft_model(initial, library)
+            session.set_model_bundle(model.params, model, library)
+            sync_model(initial)
+            job["signature"] = session.model_bundle["signature"]
+        return run_job_now(job, session)
+    except Exception as exc:  # noqa: BLE001 - solver and optimizer failures are shown in the session
+        return f"{JOB_LABELS[job['kind']]}未完成：{exc}"
 
 
 def build_pending(session, library):
@@ -352,6 +423,7 @@ def process_message(question, history, context, base, library, session, key):
                     st.session_state.get("parameter_revision", 0) + 1
                 )
                 answer = "请核对右侧模型参数，确认后生成模型。"
+                st.session_state["scroll_top_pending"] = True
                 show_tab(MODEL_TAB)
             case "job":
                 kind = intent.get("kind")
@@ -369,22 +441,33 @@ def process_message(question, history, context, base, library, session, key):
                     edits = read_edits("initial") if pending else read_edits("model")
                     patch = model_patch(source, edits, section_catalog(library))
                     job["initial_model"] = prepare_draft(patch, source, library)
-                st.session_state["design_job"] = {**job, "requested": options}
-                st.session_state.pop("design_draft", None)
-                st.session_state["parameter_revision"] = (
-                    st.session_state.get("parameter_revision", 0) + 1
-                )
-                answer = f"请在右侧确认{JOB_LABELS[kind]}参数。"
-                show_tab(
-                    ANALYSIS_TAB
-                    if kind in ("static", "modal")
-                    else GROUPING_TAB
-                    if kind in ("discover", "grouped")
-                    else MODEL_TAB,
-                    kind if kind in RESULT_KEYS else None,
-                )
-                if "initial_model" in job:
-                    answer = "请在右侧确认模型和计算参数。确认后将先建模，再运行计算。"
+                    st.session_state["design_job"] = {**job, "requested": options}
+                    st.session_state.pop("design_draft", None)
+                    st.session_state["parameter_revision"] = (
+                        st.session_state.get("parameter_revision", 0) + 1
+                    )
+                    st.session_state["scroll_top_pending"] = True
+                    answer = "当前还没有模型，请在右侧确认模型参数后点击「确认运行」。"
+                    show_tab(
+                        ANALYSIS_TAB
+                        if kind in ("static", "modal")
+                        else GROUPING_TAB
+                        if kind in ("discover", "grouped")
+                        else MODEL_TAB,
+                        kind if kind in RESULT_KEYS else None,
+                    )
+                else:
+                    st.session_state.pop("design_draft", None)
+                    st.session_state.pop("design_job", None)
+                    show_tab(
+                        ANALYSIS_TAB
+                        if kind in ("static", "modal")
+                        else GROUPING_TAB
+                        if kind in ("discover", "grouped")
+                        else MODEL_TAB,
+                        kind if kind in RESULT_KEYS else None,
+                    )
+                    answer = run_job_now(job, session)
             case "confirm" if confirmed:
                 answer = (
                     run_pending(session, library)
@@ -570,6 +653,7 @@ with chat_col:
                     answer = f"未能完成操作：{exc}"
                 history.append({"role": "assistant", "content": answer})
                 st.markdown(answer)
+        render_running_job(session, history)
     if not key:
         st.warning(
             "未配置 DeepSeek 密钥：请点击上方「设计对话」右侧的密钥图标填入 API Key 后使用对话；"
@@ -607,3 +691,9 @@ st.chat_input(
     max_chars=2000,
     on_submit=queue_message,
 )
+
+if st.session_state.pop("scroll_top_pending", False):
+    components.html(
+        "<script>window.parent.scrollTo({top: 0, behavior: 'smooth'});</script>",
+        height=0,
+    )

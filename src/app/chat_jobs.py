@@ -1,5 +1,7 @@
 """Allowlisted conversational calculation commands and their parameters."""
 
+from contextlib import redirect_stdout
+from io import StringIO
 import math
 
 from jsonschema import validate
@@ -183,6 +185,74 @@ def execute_job(job, session):
     grouping.discovery_signature = signature
     grouping.discovery_pressure_pa = pressure
     grouping.optimization_result = result
+
+
+ASYNC_KINDS = ("ga", "recommend", "discover", "grouped")
+
+
+def run_optimization_job(job, params, model, existing_rules=None):
+    """Run an optimization/grouping job purely from immutable inputs (thread-safe)."""
+    kind, options = job["kind"], dict(job["settings"])
+    pressure = options.pop("pressure_kpa") * 1000
+    log = StringIO()
+    with redirect_stdout(log):
+        if kind == "ga":
+            result = jobs.run_ungrouped_ga(params, pressure_pa=pressure, **options)
+            return result, None, log.getvalue()[-12000:]
+        if kind == "recommend":
+            result = jobs.run_recommendation(model, pressure_pa=pressure, **options)
+            return result, None, log.getvalue()[-12000:]
+        rules = (
+            existing_rules
+            if job["reuse_rules"]
+            else jobs.discover_groups(
+                model,
+                pressure_pa=pressure,
+                n_samples=options["n_samples"],
+                n_jobs=options["discovery_jobs"],
+                seed=options["discovery_seed"],
+                group_counts=list(map(int, options["group_counts"])),
+            )
+        )
+        result = (
+            None
+            if kind == "discover"
+            else jobs.run_grouped(
+                params,
+                rules,
+                pressure_pa=pressure,
+                **{k: options[k] for k in (*GA, "eval_mode", "seed")},
+            )
+        )
+    return result, rules, log.getvalue()[-12000:]
+
+
+def describe_job_settings(job):
+    settings = job["settings"]
+    parts = []
+    if "pressure_kpa" in settings:
+        parts.append(f"内压 {settings['pressure_kpa']:g} kPa")
+    if "mesh_size" in settings:
+        parts.append(f"网格 {settings['mesh_size']:g} m")
+    if "load_case" in settings:
+        parts.append(
+            {
+                "dead": "恒载",
+                "live": "活载",
+                "pressure": "仅内压",
+                "strength": "应力校核",
+                "service": "位移校核",
+            }[settings["load_case"]]
+        )
+    if "num_modes" in settings:
+        parts.append(f"前 {settings['num_modes']} 阶")
+    if "eval_mode" in settings:
+        parts.append("有限元评估" if settings["eval_mode"] == "fea" else "代理模型评估")
+    if "generations" in settings:
+        parts.append(f"{settings['generations']} 轮")
+    if "max_steps" in settings:
+        parts.append(f"{settings['max_steps']} 步")
+    return "、".join(parts)
 
 
 def optimization_model(session, result):
