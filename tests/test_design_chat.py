@@ -518,6 +518,11 @@ class DesignChatTest(unittest.TestCase):
         self.assertTrue(
             any(m.label == "优化后质量" and m.value == "900 kg" for m in app.metric)
         )
+        next(b for b in app.button if b.label == "采用此方案").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(
+            app.session_state["app_model_bundle"]["params"].main_beam_spacing, 0.95
+        )
 
     @patch("src.app.design_chat.api_key", return_value="test")
     @patch("src.app.design_chat.request_intent")

@@ -154,6 +154,9 @@ def render_parametric(session, optimizer=None):
     st.subheader("模块化舱体结构参数化生成")
     st.caption("当前使用工程版布局 · 调整参数后点击「生成 / 更新模型」，或直接在上方对话中提出需求。")
 
+    pending_sync = st.session_state.pop("pending_model_sync", None)
+    if pending_sync:
+        sync_model(pending_sync)
     pending_update = st.session_state.pop("pending_optimization_update", None)
     if pending_update:
         for key, value in pending_update.items():
@@ -250,11 +253,11 @@ def render_model_and_optimization(
 
     def adopt_history_entry(entry):
         draft = prepare_draft(
-            optimized_parameters(entry["result"]), defaults, section_library
+            optimized_parameters(entry["result"]), hydrate_defaults(), section_library
         )
         new_model = build_draft_model(draft, section_library)
         session.set_model_bundle(new_model.params, new_model, section_library)
-        sync_model(draft)
+        st.session_state["pending_model_sync"] = draft
         entry["result"]["model_signature"] = session.model_bundle["signature"]
         st.rerun()
 
