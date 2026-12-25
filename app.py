@@ -43,6 +43,7 @@ from src.app.parameter_editor import (
 from src.app.parametric_helpers import default_ui_state, hydrate_defaults
 from src.app.parametric_page import render_parametric
 from src.app.session import AppSession
+from src.app.user_guide import show_user_guide
 from src.app.workspace_state import (
     ANALYSIS_TAB,
     GROUPING_TAB,
@@ -390,6 +391,13 @@ def process_message(question, history, context, base, library, session, key):
                     if "design_job" in st.session_state
                     else build_pending(session, library)
                 )
+            case "confirm":
+                if "design_job" in st.session_state:
+                    answer = "请在右侧「参数确认」栏核对参数后，点击「确认运行」按钮开始计算。"
+                elif "design_draft" in st.session_state:
+                    answer = "请在右侧「参数确认」栏核对参数后，点击「生成模型」按钮创建模型。"
+                else:
+                    answer = "当前没有待确认的模型或计算任务，请先描述你想做什么。"
             case "cancel":
                 st.session_state.pop("design_draft", None)
                 st.session_state.pop("design_job", None)
@@ -430,7 +438,14 @@ server_key = api_key()
 user_key = st.session_state.get("user_deepseek_api_key", "").strip()
 key = user_key or server_key
 
-st.title("增压舱设计工作台")
+with st.container(
+    horizontal=True,
+    horizontal_alignment="distribute",
+    vertical_alignment="center",
+):
+    st.title("增压舱设计工作台", width="content")
+    if st.button(":material/menu_book: 使用指南", key="open_guide_top", help="查看使用步骤与参数说明"):
+        show_user_guide()
 question = st.session_state.pop("queued_design_message", None)
 action = st.session_state.pop("queued_design_action", None)
 if action == "reset":
@@ -473,17 +488,22 @@ with chat_col:
 
     with st.container(height=PANEL_HEIGHT, border=True, key="conversation"):
         if not history and not question:
-            st.markdown("**今天要设计什么样的舱体？**")
+            st.markdown("**增压舱智能设计快速上手**")
+            st.caption("1. 建模：描述舱体尺寸、开窗或截面，在右侧确认后生成模型。")
+            st.caption("2. 分析：运行静力分析看位移/应力，或做模态分析看振型。")
             st.caption(
-                "支持参数化建模、静力与模态分析、结果查询，以及遗传算法（GA）迭代优化、"
-                "强化学习（PPO）策略推荐和截面分组优化。"
+                "3. 优化：支持遗传算法（GA）迭代优化、强化学习（PPO）策略推荐和截面分组优化（默认有限元评估）。"
             )
-            st.caption("比如说：")
+            st.caption("4. 查看：在下方三个页签查看 3D 模型与云图，也可直接手动调参。")
             st.caption(
-                "建一个长 9.6 米、宽 3.7 米、高 3.3 米的舱体，前面第 2、4 跨开窗。"
+                "试试说：“建一个长 9.6 米、宽 3.7 米、高 3.3 米的舱体，前面第 2、4 跨开窗。” / "
+                "“运行静力分析看一下位移，内压 30 kPa。” / “帮我优化一下结构。”"
             )
-            st.caption("按使用组合做静力分析，内压 30 kPa，网格 0.5 m。")
-            st.caption("用代理模型做截面分组优化，跑 5 轮。")
+            if st.button(
+                ":material/menu_book: 查看使用指南（步骤与关键参数）",
+                key="open_guide_welcome",
+            ):
+                show_user_guide()
         for message in history:
             with st.chat_message(message["role"]):
                 st.markdown(message["content"])
@@ -491,17 +511,44 @@ with chat_col:
             history.append({"role": "user", "content": question})
             with st.chat_message("user"):
                 st.markdown(question)
+            pending_job = st.session_state.get("design_job")
+            stage = (
+                "job_pending"
+                if pending_job
+                else "draft_pending"
+                if draft
+                else "analysis_done"
+                if analysis_info
+                else "model_ready"
+                if model_info
+                else "no_model"
+            )
             context = {
+                "workflow_stage": stage,
                 "active_parameters": chat_parameters(defaults) if model_info else None,
                 "draft_or_defaults": chat_parameters(base),
+                "pending_draft": chat_parameters(draft) if draft else None,
+                "pending_job": {
+                    "kind": pending_job["kind"],
+                    "settings": pending_job["settings"],
+                }
+                if pending_job
+                else None,
                 "system_defaults": chat_parameters(default_ui_state()),
+                "default_eval_mode": "fea",
+                "load_case_meanings": {
+                    "service": "位移校核 / 使用组合（看位移、变形时选）",
+                    "strength": "应力校核 / 强度组合（看应力、强度时选）",
+                    "pressure": "仅内压 (PL)",
+                    "dead": "仅恒载 / 自重 (DL)",
+                    "live": "仅活载 (LL)",
+                },
                 "allowed_numeric_ranges": RANGES,
                 "section_catalog": catalog,
                 "model": model_info,
                 "analysis": analysis_info,
                 "optimization": optimization_info,
                 "job_fields": FIELDS,
-                "pending_job": st.session_state.get("design_job", {}).get("kind"),
             }
             with st.chat_message("assistant"):
                 with st.spinner("正在处理请求…"):

@@ -91,7 +91,7 @@ def prepare_job(kind, options, session, *, prior_settings=None):
             (k for k, v in LOAD_CASES.items() if v == state.load_case), "strength"
         ),
         "num_modes": state.num_modes,
-        "eval_mode": "surrogate",
+        "eval_mode": "fea",
         "seed": 42,
         "pop_size": 32,
         "generations": 10,

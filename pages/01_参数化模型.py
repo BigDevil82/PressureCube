@@ -315,8 +315,8 @@ with ga_tab:
             )
             opt_eval_mode = st.selectbox(
                 "评估方式",
-                options=["surrogate", "fea"],
-                format_func=lambda value: "代理模型" if value == "surrogate" else "有限元",
+                options=["fea", "surrogate"],
+                format_func=lambda value: "有限元" if value == "fea" else "代理模型",
                 key="opt_eval_mode",
             )
             opt_mesh_size = st.slider("有限元网格大小 (m)", 0.1, 1.0, 0.5, 0.05, key="opt_mesh_size")
@@ -336,10 +336,13 @@ with ga_tab:
             )
 
     run_optimization = st.button("开始迭代优化", type="primary", width="stretch", key="run_ga_optimization")
-    log_box = st.empty()
     summary_box = st.empty()
-    if st.session_state.get("last_ga_optimization_log"):
-        log_box.code(format_optimization_log(st.session_state["last_ga_optimization_log"][-12000:]))
+    with st.expander("运行日志", expanded=False):
+        log_box = st.empty()
+        if st.session_state.get("last_ga_optimization_log"):
+            log_box.code(format_optimization_log(st.session_state["last_ga_optimization_log"][-12000:]))
+        else:
+            log_box.caption("暂无运行日志。")
 
     if run_optimization:
         pressure_pa = float(opt_pressure_kpa) * 1000.0
@@ -390,8 +393,8 @@ with rl_tab:
             )
             rl_eval_mode = st.selectbox(
                 "评估方式",
-                options=["surrogate", "fea"],
-                format_func=lambda value: "代理模型" if value == "surrogate" else "有限元",
+                options=["fea", "surrogate"],
+                format_func=lambda value: "有限元" if value == "fea" else "代理模型",
                 key="rl_eval_mode",
             )
             rl_max_steps = st.number_input(
@@ -404,10 +407,13 @@ with rl_tab:
             rl_fea_mesh_size = st.slider("校核网格大小 (m)", 0.1, 1.0, 0.5, 0.05, key="rl_fea_mesh_size")
 
     run_rl = st.button("开始策略推荐", type="primary", width="stretch", key="run_rl_optimization")
-    rl_log_box = st.empty()
     rl_summary_box = st.empty()
-    if st.session_state.get("last_rl_optimization_log"):
-        rl_log_box.code(format_optimization_log(st.session_state["last_rl_optimization_log"][-12000:]))
+    with st.expander("运行日志", expanded=False):
+        rl_log_box = st.empty()
+        if st.session_state.get("last_rl_optimization_log"):
+            rl_log_box.code(format_optimization_log(st.session_state["last_rl_optimization_log"][-12000:]))
+        else:
+            rl_log_box.caption("暂无运行日志。")
 
     if run_rl:
         pressure_pa = float(rl_pressure_kpa) * 1000.0

@@ -169,8 +169,8 @@ with st.expander("优化参数", expanded=grouping.optimization_result is None):
     ga_cols = st.columns(5)
     eval_mode = ga_cols[0].selectbox(
         "评估方式",
-        ["surrogate", "fea"],
-        format_func=lambda value: "代理模型" if value == "surrogate" else "有限元",
+        ["fea", "surrogate"],
+        format_func=lambda value: "有限元" if value == "fea" else "代理模型",
     )
     pop_size = ga_cols[1].number_input("候选方案规模", 8, 256, 32, 8)
     generations = ga_cols[2].number_input("优化轮次", 1, 100, 10, 1)
@@ -183,7 +183,9 @@ run_optimization = st.button(
     width="stretch",
     disabled=not pressure_matches_rules,
 )
-log_box = st.empty()
+with st.expander("运行日志", expanded=False):
+    log_box = st.empty()
+    log_box.caption("暂无运行日志。")
 if run_optimization:
     log_buffer = StreamlitLogBuffer(log_box)
     with st.spinner("正在执行分组迭代优化与有限元校核..."):

@@ -394,6 +394,51 @@ class DesignChatTest(unittest.TestCase):
         self.assertTrue(app.chat_input[0].disabled)
         self.assertNotIn("user_deepseek_api_key", app.session_state)
 
+    @patch("src.app.design_chat.requests.post")
+    def test_intent_normalization_handles_chinese_aliases_and_temperature(self, post):
+        import json
+
+        post.return_value.json.return_value = {
+            "choices": [
+                {
+                    "finish_reason": "stop",
+                    "message": {
+                        "content": json.dumps(
+                            {
+                                "action": "静力分析",
+                                "options": {
+                                    "load_case": "位移",
+                                    "eval_mode": "有限元",
+                                },
+                            }
+                        )
+                    },
+                }
+            ]
+        }
+        result = request_intent([], {}, "test")
+        self.assertEqual(
+            result,
+            {
+                "action": "job",
+                "kind": "static",
+                "options": {"load_case": "service", "eval_mode": "fea"},
+            },
+        )
+        self.assertEqual(post.call_args.kwargs["json"]["temperature"], 0.1)
+
+    @patch("src.app.design_chat.api_key", return_value="test")
+    @patch("src.app.design_chat.request_intent")
+    def test_guide_dialog_button_and_non_executing_confirm_hint(self, intent, _key):
+        app = AppTest.from_file("app.py", default_timeout=30).run()
+        self.assertTrue(any("使用指南" in b.label for b in app.button))
+        intent.return_value = {"action": "job", "kind": "ga", "options": {}}
+        app.chat_input[0].set_value("优化一下").run()
+        intent.return_value = {"action": "confirm"}
+        app.chat_input[0].set_value("好的，按这个来").run()
+        self.assertIn("确认运行", app.session_state["design_history"][-1]["content"])
+        self.assertIn("design_job", app.session_state)
+
     @patch("src.app.design_chat.api_key", return_value="test")
     @patch("src.app.design_chat.request_intent")
     def test_generic_optimization_creates_default_job_without_llm(self, intent, _key):
@@ -407,7 +452,7 @@ class DesignChatTest(unittest.TestCase):
         intent.assert_not_called()
         job = app.session_state["design_job"]
         self.assertEqual(
-            (job["kind"], job["settings"]["eval_mode"]), ("ga", "surrogate")
+            (job["kind"], job["settings"]["eval_mode"]), ("ga", "fea")
         )
         self.assertFalse(app.session_state["app_model_bundle"])
 
